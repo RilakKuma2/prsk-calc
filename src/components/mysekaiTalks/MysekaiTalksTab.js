@@ -41,6 +41,7 @@ import {
   writeStorageItem,
 } from '../../utils/safeStorage';
 import useModalAccessibility from '../../hooks/useModalAccessibility';
+import AccountImportButton from '../recognition/AccountImportButton';
 
 const storage = createMysekaiStorageAdapter();
 
@@ -792,6 +793,7 @@ export const MysekaiTalksView = ({
 
           <div className="mysekai-talk-controls">
             <div className="mysekai-talk-bulk-actions">
+              <AccountImportButton preset={currentPreset} kind="talks" />
               {isCheckMode && (
                 <>
                   <button
@@ -1232,6 +1234,15 @@ const MysekaiTalksTab = () => {
   const snapshot = normalizeMysekaiSnapshot(sync.value);
   const currentPreset = snapshot.currentPreset;
   const currentState = snapshot.presets[currentPreset];
+  const acceptExternalSave=sync.acceptExternalSave;
+  useEffect(()=>{
+    const imported=event=>{
+      const {local,userId}=event.detail||{};
+      if(userId===user?.id&&isMysekaiSnapshot(local))acceptExternalSave(local,event.detail.snapshot);
+    };
+    window.addEventListener('mysekai-recognition-saved',imported);
+    return()=>window.removeEventListener('mysekai-recognition-saved',imported);
+  },[acceptExternalSave,user?.id]);
   const [data, setData] = useState(null);
   const [dataError, setDataError] = useState('');
 
@@ -1298,32 +1309,7 @@ const MysekaiTalksTab = () => {
     });
   }, [sync]);
 
-  useEffect(() => {
-    if (!data || currentState.seenDialogues.length === 0) return;
-    const seen = new Set(currentState.seenDialogues);
-    const missingFixtureIds = new Set();
-    Object.values(data.talksByCharacter).forEach((talks) => {
-      talks.forEach((talk) => {
-        if (!seen.has(talk.dialogueKey)) return;
-        if (!currentState.ownedFixtures[talk.fixture.id]) {
-          missingFixtureIds.add(talk.fixture.id);
-        }
-      });
-    });
-    if (!missingFixtureIds.size) return;
-    updateCurrentPreset((preset) => {
-      const owned = { ...preset.ownedFixtures };
-      missingFixtureIds.forEach((fixtureId) => {
-        owned[fixtureId] = true;
-      });
-      return { ...preset, ownedFixtures: owned };
-    });
-  }, [
-    currentState.ownedFixtures,
-    currentState.seenDialogues,
-    data,
-    updateCurrentPreset,
-  ]);
+  // Archive read status alone does not establish furniture ownership.
 
   const toggleSeen = useCallback((dialogueKey, fixtureId) => {
     updateCurrentPreset((preset) => {

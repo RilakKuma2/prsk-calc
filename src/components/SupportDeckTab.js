@@ -379,8 +379,10 @@ const SupportDeckTab = () => {
                 setBulkOpen(false);
             }
         };
-        document.addEventListener('mousedown', handleClick);
-        return () => document.removeEventListener('mousedown', handleClick);
+        // Portaled dropdown options handle and stop click events; mousedown would
+        // close this panel before the selected value can be applied.
+        document.addEventListener('click', handleClick);
+        return () => document.removeEventListener('click', handleClick);
     }, [bulkOpen]);
 
     useEffect(() => {
@@ -656,6 +658,11 @@ const SupportDeckTab = () => {
             return { ...prev, [selectedCharId]: nextSlots };
         });
         setBulkOpen(false);
+        if (currentSlots.some(slot => !slot.cardId)) {
+            window.dispatchEvent(new CustomEvent('show-toast', {
+                detail: { message: t('support.bulk_cards_only'), duration: 2400 },
+            }));
+        }
     };
 
     const activeSlot = activeSlotIndex !== null ? slotResults[activeSlotIndex] : null;

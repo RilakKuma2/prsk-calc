@@ -1,4 +1,6 @@
 import { API_BASE_URL, SUITE_ASSET_BASE_URL, joinUrl } from '../config/env';
+import { getSelectedServer, getServerConfig } from '../config/servers';
+import { getBannerRevealTime } from './eventTiming';
 
 export const EVENT_ATTRS = [
     { key: 'cool', label: '쿨', file: 'cool.webp', color: 'bg-blue-50 border-blue-200' },
@@ -32,13 +34,24 @@ export const CARD_API_URL = joinUrl(API_BASE_URL, 'api/cards');
 export const DEFAULT_AUTO_EVENT_OVERRIDE = { attr: '', unit: '', isMix: false, eventCardIds: [] };
 
 export let autoEventOverrideCache = null;
-let autoEventOverridePromise = null;
+const eventOverrideCaches = new Map();
+const eventOverridePromises = new Map();
+const eventOverrideExpires = new Map();
+const AUTO_EVENT_CACHE_MS = 5 * 60 * 1000;
+const cachedOverride = (server, now = Date.now()) => {
+    if (now >= (eventOverrideExpires.get(server) || 0)) {
+        eventOverrideCaches.delete(server);
+        if (server === getSelectedServer()) autoEventOverrideCache = null;
+    }
+    return eventOverrideCaches.get(server) || null;
+};
+export const getAutoEventOverrideCache = () => cachedOverride(getSelectedServer());
 
 export const selectCurrentOrLatestEvent = (events, now = Date.now()) => {
-    const normalEvents = events.filter(event => event && event.eventType !== 'chapter');
-    const ongoingEvents = normalEvents.filter(event => (event.startAt || 0) <= now && now <= (event.aggregateAt || 0));
-    const candidates = ongoingEvents.length > 0 ? ongoingEvents : normalEvents;
-    return candidates
+    // Automatic event settings switch at 15:00 KST/JST the previous calendar day.
+    const eligible = (Array.isArray(events) ? events : []).filter(event => event && event.eventType !== 'chapter'
+        && Number(event.startAt) > 0 && getBannerRevealTime(event.startAt) <= now);
+    return eligible
         .slice()
         .sort((a, b) => (b.startAt || 0) - (a.startAt || 0) || (b.id || 0) - (a.id || 0))[0];
 };
@@ -120,6 +133,7 @@ export const inferCurrentEventOverride = (events, eventBonuses, gameCharacterUni
     });
 
     return {
+        eventId: currentEvent.id,
         attr,
         unit: unit || fallbackUnit,
         isMix: !unit && !fallbackUnit && characterUnits.length > 0,
@@ -129,28 +143,84 @@ export const inferCurrentEventOverride = (events, eventBonuses, gameCharacterUni
 };
 
 export const loadAutoEventOverride = async () => {
-    if (autoEventOverrideCache) return autoEventOverrideCache;
-    if (!autoEventOverridePromise) {
-        autoEventOverridePromise = Promise.all([
-            fetch(EVENT_API_URL, { cache: 'no-store' }).then(res => res.json()),
-            fetch(`${EVENT_ASSET_BASE}/eventDeckBonuses.json`).then(res => res.json()),
-            fetch(`${EVENT_ASSET_BASE}/gameCharacterUnits.json`).then(res => res.json()),
+    const server = getSelectedServer();
+    const { eventsUrl, suiteBase, cardsUrl } = getServerConfig(server);
+    const cached = cachedOverride(server);
+    if (cached) return cached;
+    if (!eventOverridePromises.has(server)) {
+        let sourceEvents = [];
+        const promise = Promise.all([
+            fetch(eventsUrl, { cache: 'no-store' }).then(res => res.json()),
+            fetch(`${suiteBase}/eventDeckBonuses.json`).then(res => res.json()),
+            fetch(`${suiteBase}/gameCharacterUnits.json`).then(res => res.json()),
         ]).then(([events, eventBonuses, gameCharacterUnits]) => {
+            sourceEvents = events;
             const currentEvent = selectCurrentOrLatestEvent(events);
             if (getCurrentEventBonusRows(eventBonuses, currentEvent).length > 0) {
-                autoEventOverrideCache = inferCurrentEventOverride(events, eventBonuses, gameCharacterUnits);
-                return autoEventOverrideCache;
+                return inferCurrentEventOverride(events, eventBonuses, gameCharacterUnits);
             }
-            return fetch(CARD_API_URL, { cache: 'no-store' })
+            return fetch(cardsUrl, { cache: 'no-store' })
                 .then(res => res.json())
                 .then(cards => {
-                    autoEventOverrideCache = inferCurrentEventOverride(events, eventBonuses, gameCharacterUnits, cards);
-                    return autoEventOverrideCache;
+                    return inferCurrentEventOverride(events, eventBonuses, gameCharacterUnits, cards);
                 });
-        }).catch(err => {
-            autoEventOverridePromise = null;
-            throw err;
+        }).then(value => {
+            eventOverrideCaches.set(server, value);
+            const now = Date.now();
+            const next = sourceEvents
+                .filter(event => event?.eventType !== 'chapter')
+                .map(event => getBannerRevealTime(event?.startAt))
+                .filter(at => at > now);
+            eventOverrideExpires.set(server, Math.min(now + AUTO_EVENT_CACHE_MS, ...next));
+            if (server === getSelectedServer()) autoEventOverrideCache = value;
+            return value;
+        }).finally(() => {
+            if (eventOverridePromises.get(server) === promise) eventOverridePromises.delete(server);
         });
+        eventOverridePromises.set(server, promise);
     }
-    return autoEventOverridePromise;
+    return eventOverridePromises.get(server);
 };
+
+// Refresh only while an automatic-event UI is open, including a suspended tab's return.
+export function watchAutoEventOverride(onValue, onError) {
+    let stopped = false;
+    let timer;
+    let previous = '';
+    let pending = false;
+    const refresh = async () => {
+        if (stopped || pending) return;
+        pending = true;
+        window.clearTimeout(timer);
+        let delay = 10000;
+        try {
+            const value = await loadAutoEventOverride();
+            if (stopped) return;
+            const serialized = JSON.stringify(value);
+            if (serialized !== previous) {
+                previous = serialized;
+                onValue(value);
+            }
+            delay = Math.max(1, (eventOverrideExpires.get(getSelectedServer()) || Date.now() + AUTO_EVENT_CACHE_MS) - Date.now());
+        } catch (error) {
+            if (!stopped) onError?.(error);
+        } finally {
+            pending = false;
+            if (!stopped) {
+                timer = window.setTimeout(() => {
+                    if (document.visibilityState !== 'hidden') refresh();
+                }, delay);
+            }
+        }
+    };
+    const resume = () => { if (document.visibilityState !== 'hidden') refresh(); };
+    refresh();
+    window.addEventListener('focus', resume);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+        stopped = true;
+        window.clearTimeout(timer);
+        window.removeEventListener('focus', resume);
+        document.removeEventListener('visibilitychange', resume);
+    };
+}

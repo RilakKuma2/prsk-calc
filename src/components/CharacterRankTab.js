@@ -6,6 +6,8 @@ import { useTranslation } from '../contexts/LanguageContext';
 import ConfirmModal from './common/ConfirmModal';
 import CharacterSelector from './common/CharacterSelector';
 import useModalAccessibility from '../hooks/useModalAccessibility';
+import { importedRankTotal } from '../utils/rankImport';
+import { RECOGNITION_UPDATED,synchronizeChallengeStage,applyRecognizedChallengeProgress } from '../utils/recognitionImport';
 import { readJsonStorage, writeJsonStorage } from '../utils/safeStorage';
 import useCharacterRankTheory from '../hooks/useCharacterRankTheory';
 import { createRankMissionIndex, rankMissionStatus, challengeRankExp } from '../utils/characterRankData';
@@ -132,6 +134,7 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
     const theoryStats = useMemo(() => new Map(
         (theory?.included?.[selectedCharId]?.stats || []).map(stat => [stat.type, stat])
     ), [theory, selectedCharId]);
+    const [importedRanks,setImportedRanks]=useState(()=>readJsonStorage('charRankImported',{}));
     const [inputs, setInputs] = useState({}); // { charId: { missionType: value } }
     const [addInputs, setAddInputs] = useState({}); // { charId: { missionType: value } }
     const [isLoaded, setIsLoaded] = useState(false);
@@ -165,6 +168,7 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
 
     const handleConfirmReset = () => {
         if (confirmModal.type === 'all') {
+            setImportedRanks(old=>{const next={...old};delete next[selectedCharId];return next;});
             setInputs(prev => {
                 const newInputs = { ...prev };
                 delete newInputs[selectedCharId];
@@ -199,6 +203,7 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
             charRankInputs: JSON.stringify(savedInputs),
             charRankAddInputs: JSON.stringify(savedAddInputs),
             charRankSelectedId: JSON.stringify(selectedId),
+            charRankImported:JSON.stringify(readJsonStorage('charRankImported',{})),
         };
 
         setInputs(savedInputs);
@@ -208,11 +213,17 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
         setIsLoaded(true);
     }, []);
 
+    useEffect(() => {
+        const imported=event=>{if(!['character','rankDetail'].includes(event.detail?.kind))return;const imported=readJsonStorage('charRankImported',{});persistedStateRef.current.charRankImported=JSON.stringify(imported);setImportedRanks(imported);const saved=readJsonStorage('charRankInputs',{});persistedStateRef.current.charRankInputs=JSON.stringify(saved);setInputs(saved);};
+        window.addEventListener(RECOGNITION_UPDATED,imported);
+        return()=>window.removeEventListener(RECOGNITION_UPDATED,imported);
+    },[]);
+
     // Save state to localStorage whenever it changes
     useEffect(() => {
         if (!isLoaded) return;
         const changedEntries = {};
-        Object.entries({ charRankInputs: inputs, charRankAddInputs: addInputs, charRankSelectedId: selectedCharId })
+        Object.entries({ charRankInputs: inputs, charRankAddInputs: addInputs, charRankSelectedId: selectedCharId,charRankImported:importedRanks })
             .forEach(([key, value]) => {
                 const serialized = JSON.stringify(value);
                 if (persistedStateRef.current[key] === serialized) return;
@@ -221,7 +232,7 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
                 changedEntries[key] = serialized;
             });
         if (Object.keys(changedEntries).length) onAutoStorageChange?.(changedEntries);
-    }, [inputs, addInputs, selectedCharId, isLoaded, onAutoStorageChange]);
+    }, [inputs, addInputs, selectedCharId, importedRanks, isLoaded, onAutoStorageChange]);
 
     const toggleEx = (type) => {
         setExpandedEx(prev => {
@@ -275,6 +286,12 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
 
     const handleInputChange = (type, value, isAdd = false) => {
         const targetSet = isAdd ? setAddInputs : setInputs;
+        if(type==='challenge_stage'&&!isAdd){
+            const stage=Math.max(0,parseInt(value)||0),fields={[JSON.stringify([String(selectedCharId),'stage'])]:stage},snapshot={characters:{[selectedCharId]:{stage}}};
+            const entries=synchronizeChallengeStage(selectedCharId,stage);
+            setSurveyData(previous=>applyRecognizedChallengeProgress(previous,snapshot,fields));
+            if(Object.keys(entries).length)onAutoStorageChange?.(entries);
+        }
         targetSet(prev => ({
             ...prev,
             [selectedCharId]: {
@@ -345,8 +362,10 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
         return { rank, remainder, required, isMax: false };
     };
 
-    const currentTotalExp = calculateTotalExp(selectedCharId, inputs);
-    const expectedTotalExp = calculateTotalExp(selectedCharId, inputs, addInputs);
+    const baseline=importedRanks[selectedCharId];
+    const baselineExp=baseline?calculateTotalExp(selectedCharId,{[selectedCharId]:baseline.inputs||{}}):0;
+    const currentTotalExp = importedRankTotal(master.levels,baseline,calculateTotalExp(selectedCharId,inputs),baselineExp);
+    const expectedTotalExp = importedRankTotal(master.levels,baseline,calculateTotalExp(selectedCharId,inputs,addInputs),baselineExp);
 
     const currentRankInfo = getRankInfo(currentTotalExp);
     const expectedRankInfo = getRankInfo(expectedTotalExp);

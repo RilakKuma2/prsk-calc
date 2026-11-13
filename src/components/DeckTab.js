@@ -2,22 +2,25 @@ import React, { Suspense, lazy, useState, useEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from '../contexts/LanguageContext';
+import { useServer } from '../contexts/ServerContext';
 import { BLOOM_LEVELS, calculateInternalValueFromDeck, calculateInternalValue, calculateSlotSkillValues, getDeckValue } from '../utils/deckUtils';
 import { numberOrDefault } from '../utils/numbers';
 import { readStorageItem, removeStorageItem, writeStorageItem } from '../utils/safeStorage';
-import { loadDeckFromFriendCode, describeDeckLoadError } from '../utils/deckLoader';
+import { loadDeckFromFriendCode, describeDeckLoadError, collectOwnedSkillLevels } from '../utils/deckLoader';
 import { useAuth } from '../login';
 import { characterBirthdays } from '../data/characterBirthdays';
 import EventBonusCalculatorModal from './common/EventBonusCalculatorModal';
 import EventOverrideDropdown from './common/EventOverrideDropdown';
 import CustomSelectDropdown from './common/CustomSelectDropdown';
+import AccountImportButton from './recognition/AccountImportButton';
 import {
     EVENT_ATTRS, EVENT_UNITS, ORIGINAL_CHAR_UNIT, VS_CHAR_IDS,
-    DEFAULT_AUTO_EVENT_OVERRIDE, loadAutoEventOverride, autoEventOverrideCache
+    DEFAULT_AUTO_EVENT_OVERRIDE, loadAutoEventOverride, getAutoEventOverrideCache, watchAutoEventOverride
 } from '../utils/eventInfoUtils';
 
 const AutoTab = lazy(() => import('./AutoTab'));
 const PowerTab = lazy(() => import('./PowerTab'));
+const StandaloneRecommendation = lazy(() => import('./eventDeck/StandaloneRecommendation'));
 
 // Bloom Fes Awakening skill levels: [base%, max%]
 
@@ -142,6 +145,8 @@ const notifyFriendLoad = (message, type = 'loading') => window.dispatchEvent(new
 
 function DeckTab({ surveyData, setSurveyData, subPath }) {
     const { user, updateFriendCode } = useAuth();
+    const { isKorean } = useServer();
+    const friendCodeStorageKey = isKorean ? 'savedFriendCode_kr' : 'savedFriendCode';
     const { t, language } = useTranslation();
     const navigate = useNavigate();
 
@@ -167,38 +172,38 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
     // Load Friend Code Modal State
     const [showLoadModal, setShowLoadModal] = useState(false);
     const [showEventBonusCalc, setShowEventBonusCalc] = useState(false);
-    const [manualTotalPowerDecks, setManualTotalPowerDecks] = useState({});
-    const [manualEventBonusDecks, setManualEventBonusDecks] = useState({});
+    const [showRecommendation, setShowRecommendation] = useState(false);
     const [focusedManualSkill, setFocusedManualSkill] = useState(null);
+    const [focusedLoadedField, setFocusedLoadedField] = useState('');
     const [eventOverride, setEventOverride] = useState({ attr: '', unit: '', detailOpen: false, characters: {}, characterOrder: [] });
     const [autoEventOverride, setAutoEventOverride] = useState(DEFAULT_AUTO_EVENT_OVERRIDE);
     const scrollRestoreFramesRef = useRef({ first: null, second: null });
     const [friendCode, setFriendCode] = useState(() => {
-        return readStorageItem('savedFriendCode', '');
+        return readStorageItem(friendCodeStorageKey, '');
     });
     const [saveFriendCode, setSaveFriendCode] = useState(false);
 
     useEffect(() => {
-        if (user) {
+        if (user && !isKorean) {
             if (user.saveFriendCode) {
                 setSaveFriendCode(true);
                 if (user.friendCode) {
                     setFriendCode(user.friendCode);
-                    writeStorageItem('savedFriendCode', user.friendCode);
+                    writeStorageItem(friendCodeStorageKey, user.friendCode);
                 }
             } else {
                 setSaveFriendCode(false);
             }
         }
-    }, [user]);
+    }, [user, isKorean, friendCodeStorageKey]);
 
     useEffect(() => {
         if (friendCode) {
-            writeStorageItem('savedFriendCode', friendCode);
+            writeStorageItem(friendCodeStorageKey, friendCode);
         } else {
-            removeStorageItem('savedFriendCode');
+            removeStorageItem(friendCodeStorageKey);
         }
-    }, [friendCode]);
+    }, [friendCode, friendCodeStorageKey]);
 
     useEffect(() => () => {
         if (scrollRestoreFramesRef.current.first) cancelAnimationFrame(scrollRestoreFramesRef.current.first);
@@ -285,26 +290,9 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
 
     useEffect(() => {
         if (!showLoadModal) return;
-        let cancelled = false;
-
-        if (autoEventOverrideCache) {
-            setAutoEventOverride(autoEventOverrideCache);
-            return undefined;
-        }
-
-        loadAutoEventOverride()
-            .then(nextAutoEventOverride => {
-                if (!cancelled) {
-                    setAutoEventOverride(nextAutoEventOverride);
-                }
-            })
-            .catch(err => {
-                console.warn('Failed to load current event info', err);
-            });
-
-        return () => {
-            cancelled = true;
-        };
+        return watchAutoEventOverride(setAutoEventOverride, err => {
+            console.warn('Failed to load current event info', err);
+        });
     }, [showLoadModal]);
 
     const getCharData = (charId) => {
@@ -376,8 +364,8 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
     const [manualInternalValue, setManualInternalValue] = useState('');
     const activeDeckKey = `deck${activeDeckNum}`;
     const isManualInternalEdit = surveyData.unifiedDecks?.[activeDeckKey]?.isManualInternalEdit || false;
-    const isManualTotalPowerEdit = !!manualTotalPowerDecks[activeDeckKey];
-    const isManualEventBonusEdit = !!manualEventBonusDecks[activeDeckKey];
+    const isManualTotalPowerEdit = !!surveyData.unifiedDecks?.[activeDeckKey]?.isManualTotalPowerEdit;
+    const isManualEventBonusEdit = !!surveyData.unifiedDecks?.[activeDeckKey]?.isManualEventBonusEdit;
     // Detailed room skills input state
     const showDetailedInput = surveyData.unifiedDecks?.[activeDeckKey]?.isDetailedInput || false;
     const detailedRoomSkills = surveyData.unifiedDecks?.[activeDeckKey]?.detailedSkills || {
@@ -747,8 +735,6 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
 
     // Reset all loaded friend data for the active deck
     const handleResetLoadedData = () => {
-        setManualTotalPowerDecks(prev => ({ ...prev, [activeDeckKey]: false }));
-        setManualEventBonusDecks(prev => ({ ...prev, [activeDeckKey]: false }));
         setSurveyData(prev => {
             const currentDeckData = prev.unifiedDecks?.[`deck${activeDeckNum}`] || {};
             const updatedDeck = {
@@ -760,6 +746,8 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                 skillMember4: '',
                 skillMember5: '',
                 eventBonus: '',
+                isManualTotalPowerEdit: false,
+                isManualEventBonusEdit: false,
                 loadedSkillRanges: undefined,
                 loadedSkillLevels: undefined,
                 loadedBloomFesOriginalMembers: undefined,
@@ -796,13 +784,7 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
         Object.keys(currentDeck.loadedVSBloomFesMembers || {}).length > 0
     );
     const hasLoadedSkillButtons = Object.values(currentDeck.loadedSkillLevels || {}).some(v => v != null);
-    const updateDeck = (key, value) => {
-        if (key === 'totalPower') {
-            setManualTotalPowerDecks(prev => ({ ...prev, [activeDeckKey]: true }));
-        }
-        if (key === 'eventBonus') {
-            setManualEventBonusDecks(prev => ({ ...prev, [activeDeckKey]: true }));
-        }
+    const updateDeck = (key, value, manual = true) => {
         setSurveyData(prev => {
             const currentDeckData = prev.unifiedDecks?.[`deck${activeDeckNum}`] || {};
 
@@ -819,6 +801,8 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
             const updatedDeck = {
                 ...currentDeckData,
                 [key]: value,
+                ...(key === 'totalPower' ? { isManualTotalPowerEdit: manual } : {}),
+                ...(key === 'eventBonus' ? { isManualEventBonusEdit: manual } : {}),
                 ...(updatedLoadedSkillLevels ? { loadedSkillLevels: updatedLoadedSkillLevels } : {})
             };
 
@@ -956,12 +940,14 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
 
         notifyFriendLoad('플레이어 데이터를 불러오는 중…');
 
-        if (user && saveFriendCode) {
+        if (user && saveFriendCode && !isKorean) {
             updateFriendCode(friendCode, true).catch(console.error);
         }
 
         try {
-            const parsed = await loadDeckFromFriendCode(friendCode.trim(), buildEventOverrideForRequest(), stage => notifyFriendLoad(stage === 'fallback' ? '플레이어 데이터를 불러오는 중… 보조 서버로 재시도하고 있습니다.' : '플레이어 데이터를 불러오는 중…'));
+            // 인겜정보 불러오기로 저장한 내 카드 스킬 레벨을 자동으로 함께 보냅니다(일본판).
+            const skillLevels = isKorean ? null : collectOwnedSkillLevels();
+            const parsed = await loadDeckFromFriendCode(friendCode.trim(), buildEventOverrideForRequest(), stage => notifyFriendLoad(stage === 'fallback' ? '플레이어 데이터를 불러오는 중… 보조 서버로 재시도하고 있습니다.' : '플레이어 데이터를 불러오는 중…'), { skillLevels });
             const {
                 totalPower: fetchedTotalPower,
                 skillValues,
@@ -987,6 +973,8 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                         skillMember4: skillValues[3],
                         skillMember5: skillValues[4],
                         eventBonus,
+                        isManualTotalPowerEdit: fetchedTotalPower == null ? !!currentDeckData.isManualTotalPowerEdit : false,
+                        isManualEventBonusEdit: false,
                         loadedSkillRanges,
                         loadedSkillLevels,
                         loadedBloomFesOriginalMembers,
@@ -1012,8 +1000,6 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                         isManualInternalEdit: false,
                     };
                 });
-                setManualTotalPowerDecks(prev => ({ ...prev, [targetDeckKey]: false }));
-                setManualEventBonusDecks(prev => ({ ...prev, [targetDeckKey]: false }));
                 setIsLoadingFriend(false);
             });
             console.info('[친구코드 불러오기] 화면 반영', `${Math.round(performance.now() - applyStartedAt)}ms`);
@@ -1136,8 +1122,8 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                     <div className="relative">
                         <button
                             onClick={() => {
-                                if (!showLoadModal && autoEventOverrideCache) {
-                                    setAutoEventOverride(autoEventOverrideCache);
+                                if (!showLoadModal && getAutoEventOverrideCache()) {
+                                    setAutoEventOverride(getAutoEventOverrideCache());
                                 }
                                 setShowLoadModal(prev => !prev);
                             }}
@@ -1148,9 +1134,10 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                         </button>
                         {showLoadModal && (
                             <div className="absolute top-full right-0 z-50 mt-2 w-64 max-w-[calc(100vw-1rem)] translate-x-4 rounded-lg border border-gray-200 bg-white p-3 shadow-xl md:left-1/2 md:right-auto md:w-64 md:-translate-x-1/2">
-                                <div className="mb-2 flex items-baseline gap-2 whitespace-nowrap">
+                                <div className="mb-2 flex items-center gap-2 whitespace-nowrap">
                                     <span className="text-sm font-bold text-gray-700">친구코드 입력</span>
-                                    <span className="text-[10px] font-bold text-red-500">* 일본 서버에서만 동작</span>
+                                    <span className="text-[10px] font-bold text-red-500">* {isKorean ? '한국' : '일본'} 서버에서만 동작</span>
+                                    {!isKorean && <AccountImportButton iconOnly kind="card" onOpen={() => setShowLoadModal(false)} />}
                                 </div>
                                 {(eventOverride.attr === 'wl' || (!eventOverride.attr && autoEventOverride.attr === 'wl')) && (
                                     <div className="mb-2 text-left text-xs font-bold text-red-500">
@@ -1191,7 +1178,7 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                                     className="w-full border border-gray-300 rounded px-2 py-1 mb-2 text-sm focus:outline-none focus:border-blue-500"
                                     style={{ width: '100%' }}
                                 />
-                                {user && (
+                                {user && !isKorean && (
                                     <div className="mb-3">
                                         <label className="flex items-center gap-1.5 cursor-pointer">
                                             <input
@@ -1211,7 +1198,9 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                                     </div>
                                 )}
                                 <div className="mb-3 text-left text-[10px] font-bold text-red-500">
-                                    스킬 레벨은 수동 입력해 주세요.
+                                    {isKorean
+                                        ? '스킬 레벨은 수동 입력해 주세요.'
+                                        : t('deck.imported_skill_levels')}
                                 </div>
                                 {eventOverride.detailOpen && (
                                     <div className="mb-3 rounded-lg border border-gray-200 bg-gray-50 p-2">
@@ -1287,7 +1276,7 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                     {isTotalPowerLoadedControl ? (
                         <div
                             className={`${DECK_LOADED_CONTROL_CLASS} bg-indigo-50 text-indigo-700 hover:bg-indigo-100`}
-                            onClick={() => updateDeck('totalPower', '')}
+                            onClick={() => { setFocusedLoadedField('totalPower'); updateDeck('totalPower', ''); }}
                             title="클릭하여 직접 입력"
                         >
                             {totalPower}
@@ -1298,8 +1287,8 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                             value={totalPower !== null && totalPower !== undefined ? totalPower : ''}
                             onChange={(e) => {
                                 let val = e.target.value;
-                                if (val !== '' && Number(val) >= 500000) {
-                                    val = '480000';
+                                if (val !== '' && Number(val) > 550000) {
+                                    val = '550000';
                                 }
                                 updateDeck('totalPower', val === '' ? '' : Number(val));
                             }}
@@ -1307,20 +1296,20 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                                 const valStr = e.target.value;
                                 if (valStr === '') return;
                                 const val = Number(valStr);
-                                if (val > 0 && val <= 50) {
+                                if (val > 0 && val <= 55) {
                                     updateDeck('totalPower', val * 10000);
-                                } else if (val >= 100 && val <= 500) {
+                                } else if (val >= 100 && val <= 550) {
                                     updateDeck('totalPower', val * 1000);
-                                } else if (val >= 1000 && val <= 5000) {
+                                } else if (val >= 1000 && val <= 5500) {
                                     updateDeck('totalPower', val * 100);
-                                } else if (val >= 10000 && val <= 47000) {
+                                } else if (val >= 10000 && val <= 55000) {
                                     updateDeck('totalPower', val * 10);
                                 }
                             }}
                             placeholder="293231"
                             onFocus={(e) => e.target.select()}
                             className={DECK_INPUT_CLASS}
-                            autoFocus={isManualTotalPowerEdit}
+                            autoFocus={focusedLoadedField === 'totalPower'}
                         />
                     )}
                 </DeckInputRow>
@@ -1357,20 +1346,30 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                     side={
                         <div className="flex items-center gap-1.5">
                             {!isEventBonusLoadedControl && <span className="text-gray-600">%</span>}
-                            <button
-                                onClick={() => setShowEventBonusCalc(true)}
-                                className="deck-simulator-open-button inline-flex items-center justify-center h-5 px-2 rounded-full transition-colors text-[10px] font-bold"
-                                title={t('support.deck_simulator') || '덱 시뮬레이터'}
-                            >
-                                {t('support.deck_sim_btn') || '덱시뮬'}
-                            </button>
+                            <div className="flex flex-col items-start gap-1">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowRecommendation(true)}
+                                    className="deck-simulator-open-button inline-flex items-center justify-center h-5 px-2 rounded-full transition-colors text-[10px] font-bold"
+                                >
+                                    {t('support.recommend_deck')}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowEventBonusCalc(true)}
+                                    className="deck-simulator-open-button inline-flex items-center justify-center h-5 px-2 rounded-full transition-colors text-[10px] font-bold"
+                                    title={t('support.deck_simulator') || '덱 시뮬레이터'}
+                                >
+                                    {t('support.deck_sim_btn') || '덱시뮬'}
+                                </button>
+                            </div>
                         </div>
                     }
                 >
                     {isEventBonusLoadedControl ? (
                         <div
                             className={`${DECK_LOADED_CONTROL_CLASS} bg-indigo-50 text-indigo-700 hover:bg-indigo-100`}
-                            onClick={() => setManualEventBonusDecks(prev => ({ ...prev, [activeDeckKey]: true }))}
+                            onClick={() => { setFocusedLoadedField('eventBonus'); updateDeck('eventBonus', eventBonus); }}
                             title="클릭하여 직접 입력"
                         >
                             {eventBonus}<span className="text-xs ml-0.5">%</span>
@@ -1386,7 +1385,7 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                             placeholder="250"
                             onFocus={(e) => e.target.select()}
                             className={DECK_INPUT_CLASS}
-                            autoFocus={isManualEventBonusEdit}
+                            autoFocus={focusedLoadedField === 'eventBonus'}
                         />
                     )}
                 </DeckInputRow>
@@ -1559,9 +1558,9 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                     onClose={() => setShowEventBonusCalc(false)}
                     onApply={(totalBonus, calculatedTotalPower) => {
                         if (calculatedTotalPower !== null && calculatedTotalPower !== undefined) {
-                            updateDeck('totalPower', Math.round(calculatedTotalPower));
+                            updateDeck('totalPower', Math.round(calculatedTotalPower), false);
                         }
-                        updateDeck('eventBonus', Number(totalBonus.toFixed(1)));
+                        updateDeck('eventBonus', Number(totalBonus.toFixed(1)), false);
                         setShowEventBonusCalc(false);
                     }}
                     onLoadSkill={(slots) => {
@@ -1605,11 +1604,23 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                                     }
                                 };
                             });
-                            setManualEventBonusDecks(prev => ({ ...prev, [`deck${activeDeckNum}`]: true }));
                         }
                     }}
                 />
             )}
+            {showRecommendation && <Suspense fallback={<p role="status">{t('support.recommend_loading')}</p>}>
+                <StandaloneRecommendation onClose={() => setShowRecommendation(false)}
+                    onApply={values => {
+                        setSurveyData(previous => {
+                            const key = `deck${activeDeckNum}`;
+                            const updated = { ...previous.unifiedDecks?.[key], ...values };
+                            return { ...previous, unifiedDecks: { ...previous.unifiedDecks, [key]: updated }, autoDeck: updated,
+                                power: String(values.totalPower / 10000), effi: String(values.eventBonus),
+                                internalValue: values.internalValue, isManualInternalEdit: false };
+                        });
+                        setShowRecommendation(false);
+                    }} />
+            </Suspense>}
         </div>
     );
 }

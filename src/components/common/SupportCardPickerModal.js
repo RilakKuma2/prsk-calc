@@ -22,6 +22,7 @@ const SupportCardPickerModal = ({
     pickerCharId,
     setPickerCharId,
     cards,
+    ownedCardIds = null,
     cardsLoading,
     cardsError,
     unitMemberIds,
@@ -32,6 +33,8 @@ const SupportCardPickerModal = ({
 }) => {
     const { t, language } = useTranslation();
     const [isScrolled, setIsScrolled] = useState(false);
+    const [ownedOnly,setOwnedOnly] = useState(false);
+    const ownedSet = useMemo(()=>new Set((ownedCardIds||[]).map(String)),[ownedCardIds]);
     const dialogRef = useModalAccessibility({ isOpen, onClose });
 
     useEffect(() => {
@@ -57,13 +60,14 @@ const SupportCardPickerModal = ({
         if (!cards || !cards.length) return [];
         return cards
             .filter(card => getCardCharacterId(card) === Number(pickerCharId))
+            .filter(card => !ownedOnly || !ownedSet.size || ownedSet.has(String(card.id)))
             .sort((a, b) => {
                 const dateA = a.available_from ? new Date(a.available_from).getTime() : 0;
                 const dateB = b.available_from ? new Date(b.available_from).getTime() : 0;
                 if (dateA !== dateB) return dateB - dateA;
                 return Number(b.id) - Number(a.id);
             });
-    }, [cards, pickerCharId]);
+    }, [cards, pickerCharId, ownedOnly, ownedSet]);
 
     const modalCardGroups = useMemo(() => {
         if (!modalCards.length) return [];
@@ -134,6 +138,7 @@ const SupportCardPickerModal = ({
                 </div>
 
                 <div className="support-modal-tools" style={{ padding: '8px 14px', display: 'flex', justifyContent: 'flex-end', borderBottom: '1px solid #e8eef6' }}>
+                    {!!ownedSet.size && <button type="button" className={`account-import-owned-filter ${ownedOnly?'active':''}`} aria-pressed={ownedOnly} onClick={()=>setOwnedOnly(value=>!value)}>{t('recognition.owned_only')}</button>}
                     <span className="support-count" style={{ fontSize: '12px', fontWeight: 'bold' }}>
                         {cardsLoading ? t('support.loading', '불러오는 중') : cardsError || t('support.count_cards', { count: modalCards.length })}
                     </span>

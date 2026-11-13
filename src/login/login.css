@@ -335,6 +335,11 @@
   background: #090a0d;
 }
 
+.login-account-identity,
+.login-account-actions {
+  display: contents;
+}
+
 .login-profile {
   display: flex;
   align-items: center;

@@ -3,13 +3,18 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import './App.css';
 import Tabs from './components/Tabs';
 import ScheduleCalendarHeader from './components/ScheduleCalendarHeader';
+import CustomSelectDropdown from './components/common/CustomSelectDropdown';
+import { ServerProvider, useServer } from './contexts/ServerContext';
 import { LanguageProvider, useTranslation } from './contexts/LanguageContext';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import LanguageSwitcher from './components/common/LanguageSwitcher';
+import RecognitionStateSync from './components/recognition/RecognitionStateSync';
+import { applyRecognizedChallengeProgress,applyMissingChallengeProgress } from './utils/recognitionImport';
 import { AUTH_BASE_URL, STORAGE_BASE_URL, GOOGLE_CLIENT_ID, joinUrl } from './config/env';
 import {
   AUTO_ACCOUNT_STORAGE_KEYS,
   isAutoAccountStorageKey,
+  mergeAutoAccountSnapshots,
   normalizeAutoAccountSnapshot,
 } from './utils/autoAccountStorage';
 import {
@@ -37,16 +42,14 @@ import {
   writeJsonStorage,
   writeStorageItem,
 } from './utils/safeStorage';
+import { createSurveySnapshot, pendingSurveyDraft, readAutoSurveySnapshot, readSurveyDraft, writeSurveyDraft } from './utils/surveyDraft';
+import { meaningfulSurveyFields, mergeSurveyData, stampSurveyTabs, TAB_TIMES_KEY } from './utils/tabStateMerge';
+import { writeStorageItem as writeAccountLocalItem, removeStorageItem as removeAccountLocalItem } from './login/safeStorage';
 
 const AUTO_SURVEY_STORAGE_KEY = 'prskCalcAutoSurveyDataV1';
 const AUTO_SAVE_PREFERENCE_STORAGE_KEY = 'prskCalcAutoSavePreferenceV1';
 
 const normalizeSurveySnapshot = normalizeManualSaveSnapshot;
-
-const createSurveySnapshot = (surveyData) => {
-  const { activeDeckNum, activeResultView, isComparisonMode, ...data } = surveyData;
-  return normalizeSurveySnapshot({ schemaVersion: 1, data });
-};
 
 const autoLoadStorage = createJsonLocalStorageAdapter({
   key: 'autoLoad',
@@ -72,10 +75,7 @@ const surveyAccountStorage = {
 const autoSurveyAccountStorage = {
   keys: [AUTO_SURVEY_STORAGE_KEY],
   dirtyKey: 'prsk-calc-auto-survey-data:account-dirty',
-  read: () => {
-    return readJsonStorage(AUTO_SURVEY_STORAGE_KEY, null)
-      || { schemaVersion: 1, ownerUserId: null, data: {} };
-  },
+  read: () => readAutoSurveySnapshot(AUTO_SURVEY_STORAGE_KEY),
   write: (snapshot) => {
     writeJsonStorage(AUTO_SURVEY_STORAGE_KEY, snapshot);
   },
@@ -112,6 +112,8 @@ const readLocalAutoSurveyData = (userId) => {
 };
 
 const readInitialSurveyData = (userId, autoLoadEnabled) => {
+  const draft = readSurveyDraft();
+  if (draft) return draft;
   const automaticData = readLocalAutoSurveyData(userId);
   if (automaticData) return automaticData;
   if (autoLoadEnabled) return surveyAccountStorage.read().data;
@@ -126,17 +128,18 @@ const autoAccountStorage = {
     Object.entries(readStorageEntries()).forEach(([key, value]) => {
       if (isAutoAccountStorageKey(key)) entries[key] = value;
     });
-    return normalizeAutoAccountSnapshot({ schemaVersion: 1, entries });
+    return normalizeAutoAccountSnapshot({ schemaVersion: 1, entries, tabUpdatedAt: readJsonStorage(TAB_TIMES_KEY, {}) });
   },
   write: (snapshot) => {
     const normalized = normalizeAutoAccountSnapshot(snapshot);
     const existingKeys = Object.keys(readStorageEntries()).filter(isAutoAccountStorageKey);
     existingKeys.forEach((key) => {
-      if (!(key in normalized.entries)) removeStorageItem(key);
+      if (!(key in normalized.entries)) removeAccountLocalItem(key);
     });
     Object.entries(normalized.entries).forEach(([key, value]) => {
-      writeStorageItem(key, value);
+      writeAccountLocalItem(key, value);
     });
+    writeAccountLocalItem(TAB_TIMES_KEY, JSON.stringify(normalized.tabUpdatedAt));
   },
 };
 
@@ -158,6 +161,8 @@ const GachaTab = lazy(() => import('./components/GachaTab'));
 const CharacterRankTab = lazy(() => import('./components/CharacterRankTab'));
 const SupportDeckTab = lazy(() => import('./components/SupportDeckTab'));
 const MysekaiTalksTab = lazy(() => import('./components/mysekaiTalks/MysekaiTalksTab'));
+const AccountImportModal = lazy(() => import('./components/recognition/AccountImportModal'));
+const AccountImportButton = lazy(() => import('./components/recognition/AccountImportButton'));
 
 // Main tab to path mapping
 const TAB_PATHS = {
@@ -184,6 +189,9 @@ const ACCOUNT_UI_TEXT = {
     language: '언어',
     theme: '화면 테마',
     account: '계정',
+    server: '서버 선택',
+    serverJP: 'JP · 일본 서버',
+    serverKR: 'KR · 한국 서버',
     languageSettingsAria: '언어 설정',
     themeSettingsAria: '화면 테마 설정',
     themeSystem: '시스템 설정',
@@ -204,6 +212,9 @@ const ACCOUNT_UI_TEXT = {
     language: '言語',
     theme: '表示テーマ',
     account: 'アカウント',
+    server: 'サーバー選択',
+    serverJP: 'JP · 日本サーバー',
+    serverKR: 'KR · 韓国サーバー',
     languageSettingsAria: '言語設定',
     themeSettingsAria: '表示テーマ設定',
     themeSystem: 'システム設定',
@@ -224,6 +235,9 @@ const ACCOUNT_UI_TEXT = {
     language: 'Language',
     theme: 'Theme',
     account: 'Account',
+    server: 'Server',
+    serverJP: 'JP · Japan',
+    serverKR: 'KR · Korea',
     languageSettingsAria: 'Language settings',
     themeSettingsAria: 'Theme settings',
     themeSystem: 'System',
@@ -268,9 +282,13 @@ const TabFallback = () => (
   </div>
 );
 
+// 곡 목록을 동기 캐시(getSongOptionsSync)로 읽는 탭만 초기 곡 로딩을 기다린다.
+const SONG_DATA_TABS = new Set(['deck', 'fire', 'challenge']);
+
 const AppContent = () => {
   const { t, language, changeLanguage } = useTranslation();
   const { themePreference, setThemePreference } = useTheme();
+  const { server, setServer } = useServer();
   const { user } = useAuth();
   const { getUserState, needsLinkedAccountRestore, restoreLinkedAccountState } = useUserStateApi();
   const navigate = useNavigate();
@@ -355,9 +373,15 @@ const AppContent = () => {
   });
   const autoLoadEnabled = autoLoadSync.value;
 
-  const [surveyData, setSurveyData] = useState(
+  const [hadLocalSurveyDraft] = useState(() => Boolean(readSurveyDraft()));
+  const [surveyData, setSurveyDataState] = useState(
     () => readInitialSurveyData(user?.id, autoLoadEnabled),
   );
+  const setSurveyData = useCallback(action => setSurveyDataState(previous => stampSurveyTabs(previous,
+    typeof action === 'function' ? action(previous) : action)), []);
+  useEffect(() => {
+    writeSurveyDraft(surveyData);
+  }, [surveyData]);
   const [loadVersion, setLoadVersion] = useState(0);
   const normalizeOwnedAutoSavePreference = useCallback((value) => {
     const ownerUserId = user?.id || null;
@@ -415,7 +439,7 @@ const AppContent = () => {
     localAutoSurveyHydratedUserRef.current = user.id;
     const localData = readLocalAutoSurveyData(user.id);
     if (!localData) return;
-    setSurveyData(localData);
+    setSurveyDataState(previous => mergeSurveyData(previous, localData));
     setLoadVersion((version) => version + 1);
   }, [user]);
 
@@ -456,10 +480,7 @@ const AppContent = () => {
         if (Object.keys(remote.entries).length === 0) return;
 
         const local = normalizeAutoAccountSnapshot(autoAccountStorage.read());
-        const merged = normalizeAutoAccountSnapshot({
-          schemaVersion: 1,
-          entries: { ...remote.entries, ...local.entries },
-        });
+        const merged = mergeAutoAccountSnapshots(local, remote, { remoteUpdatedAt: remoteState.updatedAt });
         if (JSON.stringify(merged) === JSON.stringify(local)) return;
 
         autoAccountStorage.write(merged);
@@ -517,6 +538,7 @@ const AppContent = () => {
       return false;
     },
     merge: mergeManualSaveSnapshots,
+    mergeBeforeSync: true,
     logLabel: '프로세카 계산기 저장 데이터',
   });
   const autoSettingsSync = useAccountState({
@@ -549,10 +571,8 @@ const AppContent = () => {
       }
       return false;
     },
-    merge: (local, remote) => normalizeAutoAccountSnapshot({
-      schemaVersion: 1,
-      entries: { ...remote.entries, ...local.entries },
-    }),
+    merge: mergeAutoAccountSnapshots,
+    mergeBeforeSync: true,
     enabled: autoSaveEnabled,
     saveDelayMs: 1_000,
     localPollMs: 1_000,
@@ -597,10 +617,11 @@ const AppContent = () => {
       && typeof value.data === 'object'
       && !Array.isArray(value.data)
     ),
-    isEmpty: (snapshot) => Object.keys(snapshot.data).length === 0,
+    isEmpty: (snapshot) => meaningfulSurveyFields(snapshot.data).length === 0,
     hasLocalOnly: () => false,
     isConflict: () => false,
-    merge: (local) => local,
+    merge: (local, remote, context) => ({ ...local, data: mergeSurveyData(local.data, remote.data, context) }),
+    mergeBeforeSync: true,
     enabled: autoSaveEnabled,
     saveDelayMs: 15_000,
     logLabel: '프로세카 계산기 계산 데이터 자동 저장',
@@ -626,9 +647,9 @@ const AppContent = () => {
       || autoSurveyRestoredUserId === user.id
     ) return;
 
-    const restoredData = autoSurveyValue.data;
+    const restoredData = mergeSurveyData(pendingSurveyDraft() || {}, autoSurveyValue.data);
     if (restoredData && Object.keys(restoredData).length > 0) {
-      setSurveyData(restoredData);
+      setSurveyDataState(restoredData);
       setLoadVersion((version) => version + 1);
     }
     setAutoSurveyRestoredUserId(user.id);
@@ -672,13 +693,20 @@ const AppContent = () => {
   savedSurveyRef.current = savedSurveySync.value;
   const accountMenuRef = useRef(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [accountImport, setAccountImport] = useState(null);
+  const closeAccountImport = useCallback(() => setAccountImport(null), []);
+  useEffect(() => {
+    const open = event => { setAccountMenuOpen(false); setAccountImport(event.detail || {}); };
+    window.addEventListener('open-account-import', open);
+    return () => window.removeEventListener('open-account-import', open);
+  }, []);
 
   useEffect(() => {
     const handlePointerDown = (event) => {
       if (event.target instanceof Element && event.target.closest('[data-auth-overlay="true"]')) {
         return;
       }
-      if (accountMenuRef.current && !accountMenuRef.current.contains(event.target)) {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(event.target) && !event.target.closest?.('.calc-server-options')) {
         setAccountMenuOpen(false);
       }
     };
@@ -730,9 +758,9 @@ const AppContent = () => {
       case 'level':
         return <LevelTab surveyData={surveyData} setSurveyData={setSurveyData} subPath={subPath} />;
       case 'fire':
-        return <FireTab surveyData={surveyData} setSurveyData={setSurveyData} />;
+        return <FireTab key={server} surveyData={surveyData} setSurveyData={setSurveyData} />;
       case 'challenge':
-        return <ChallengeTab surveyData={surveyData} setSurveyData={setSurveyData} subPath={subPath} />;
+        return <ChallengeTab surveyData={surveyData} setSurveyData={setSurveyData} subPath={subPath} onAutoStorageChange={handleAutoStorageChange}/>;
       case 'amatsuyu':
         return <AmatsuyuTab surveyData={surveyData} setSurveyData={setSurveyData} />;
       case 'scoreArt':
@@ -740,16 +768,16 @@ const AppContent = () => {
       case 'gacha':
         return <GachaTab surveyData={surveyData} setSurveyData={setSurveyData} subPath={subPath} />;
       case 'rank':
-        return <CharacterRankTab surveyData={surveyData} setSurveyData={setSurveyData} onAutoStorageChange={handleAutoStorageChange} />;
+        return <CharacterRankTab key={server} surveyData={surveyData} setSurveyData={setSurveyData} onAutoStorageChange={handleAutoStorageChange} />;
       case 'support':
         return <SupportDeckTab />;
       case 'talks':
         return <MysekaiTalksTab />;
       case 'deck':
       default:
-        return <DeckTab surveyData={surveyData} setSurveyData={setSurveyData} subPath={subPath} />;
+        return <DeckTab key={server} surveyData={surveyData} setSurveyData={setSurveyData} subPath={subPath} />;
     }
-  }, [currentTab, surveyData, setSurveyData, subPath, handleAutoStorageChange]);
+  }, [currentTab, surveyData, setSurveyData, subPath, handleAutoStorageChange, server]);
 
   const [toast, setToast] = useState({ show: false, message: '', fadingOut: false });
   const timerRef1 = React.useRef(null);
@@ -818,7 +846,7 @@ const AppContent = () => {
       changeLanguage(restoredLanguage);
     }
 
-    setSurveyData(restoredData);
+    setSurveyDataState(restoredData);
     setLoadVersion((version) => version + 1);
     if (showToast) showToastMessage(t('app.toast.loaded'));
     return true;
@@ -843,13 +871,17 @@ const AppContent = () => {
     if (hasAutoLoadedRef.current) return;
     if (savedSurveySync.status !== 'ready') return;
     if (autoLoadEnabled && !localAutoSaveEnabled && !autoSaveEnabled) {
-      applySavedSnapshot(savedSurveySync.value);
+      // Startup fills missing saved settings. Only explicit Load replaces the
+      // current local entries with the exact manual snapshot.
+      const local = createManualSaveSnapshot(hadLocalSurveyDraft ? readSurveyDraft() || {} : {});
+      applySavedSnapshot(mergeManualSaveSnapshots(local, savedSurveySync.value));
     }
     hasAutoLoadedRef.current = true;
   }, [
     applySavedSnapshot,
     autoSaveEnabled,
     autoLoadEnabled,
+    hadLocalSurveyDraft,
     localAutoSaveEnabled,
     savedSurveySync.status,
     savedSurveySync.value,
@@ -903,6 +935,7 @@ const AppContent = () => {
             <span className="calc-account-lang-text">{language.toUpperCase()}</span>
           </div>
         </button>
+        <span className="calc-account-sub-title">{t('app.title')}</span>
         {accountMenuOpen && (
           <div className="calc-account-popover">
             <div className="calc-account-title">{accountText.language}</div>
@@ -936,34 +969,46 @@ const AppContent = () => {
             </div>
             <div className="calc-account-divider" />
             <div className="calc-account-title">{accountText.account}</div>
-            <AccountPanel
-              onLogout={() => setAccountMenuOpen(false)}
-              autoSavePreference={user ? {
-                enabled: autoSaveEnabled,
-                disabled: autoSavePreferenceStatus !== 'ready',
-                onChange: handleAutoSavePreferenceChange,
-              } : undefined}
+            <div className="calc-account-panel">
+              <AccountPanel
+                onLogout={() => setAccountMenuOpen(false)}
+                autoSavePreference={user ? {
+                  enabled: autoSaveEnabled,
+                  disabled: autoSavePreferenceStatus !== 'ready',
+                  onChange: handleAutoSavePreferenceChange,
+                } : undefined}
+                beforeActions={<Suspense fallback={null}><AccountImportButton kind={{ deck: 'card', support: 'card', rank: 'rankDetail', challenge: 'character', talks: 'talks' }[currentTab]} /></Suspense>}
+              />
+            </div>
+            <div className="calc-account-divider" />
+            <div className="calc-account-title">{accountText.server}</div>
+            <CustomSelectDropdown
+              value={server}
+              options={[{ value: 'jp', label: accountText.serverJP }, { value: 'kr', label: accountText.serverKR }]}
+              onChange={setServer}
+              ariaLabel={accountText.server}
+              className="calc-server-control"
+              buttonClassName="calc-server-select"
+              menuClassName="calc-server-options"
             />
           </div>
         )}
       </div>
-      <ScheduleCalendarHeader>
-        <h1 className="text-3xl font-extrabold my-6">{t('app.title')}</h1>
-      </ScheduleCalendarHeader>
+      <ScheduleCalendarHeader key={server} />
+      <RecognitionStateSync paused={Boolean(accountImport)} checklistActive={currentTab!=='talks'} onProgress={(value,fields,entries)=>{setSurveyData(previous=>applyMissingChallengeProgress(applyRecognizedChallengeProgress(previous,value,fields),value));if(Object.keys(entries).length)handleAutoStorageChange(entries);}}/>
+      {accountImport && <Suspense fallback={null}><AccountImportModal preset={accountImport.preset} kind={accountImport.kind} surveyData={surveyData} onCharacterProgress={(value,fields,entries)=>{setSurveyData(previous=>applyRecognizedChallengeProgress(previous,value,fields));handleAutoStorageChange(entries);}} onClose={closeAccountImport} /></Suspense>}
 
-      {isLoading ? (
+      <Tabs currentTab={currentTab} setCurrentTab={handleTabChange} />
+      {isLoading && SONG_DATA_TABS.has(currentTab) ? (
         <div className="flex justify-center items-center h-64">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-500"></div>
         </div>
       ) : (
-        <>
-          <Tabs currentTab={currentTab} setCurrentTab={handleTabChange} />
-          <Suspense fallback={<TabFallback />}>
-            <React.Fragment key={loadVersion}>
-              {activeTabElement}
-            </React.Fragment>
-          </Suspense>
-        </>
+        <Suspense fallback={<TabFallback />}>
+          <React.Fragment key={loadVersion}>
+            {activeTabElement}
+          </React.Fragment>
+        </Suspense>
       )}
 
       {currentTab !== 'talks' && (
@@ -1092,10 +1137,10 @@ const AppContent = () => {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-8 left-1/2 transform -translate-x-1/2 bg-gray-800 text-white px-6 py-3 rounded-full shadow-lg border border-gray-700 flex items-center gap-2 max-w-[calc(100vw-2rem)] w-max text-sm whitespace-normal ${toast.fadingOut ? 'animate-fade-out' : 'animate-toast-fade-in-up'}`}
+          className={`fixed bottom-8 left-1/2 transform -translate-x-1/2 ${toast.type === 'error' ? 'bg-red-600 border-red-500' : 'bg-gray-800 border-gray-700'} text-white px-6 py-3 rounded-full shadow-lg border flex items-center gap-2 max-w-[calc(100vw-2rem)] w-max text-sm whitespace-normal ${toast.fadingOut ? 'animate-fade-out' : 'animate-toast-fade-in-up'}`}
           style={{ zIndex: 99999 }}
         >
-          <span aria-hidden="true" className={toast.type === 'loading' ? 'animate-spin shrink-0' : toast.type === 'error' ? 'text-red-400 shrink-0' : 'text-green-400 shrink-0'}>{toast.type === 'loading' ? '◌' : toast.type === 'error' ? '!' : '✓'}</span>
+          <span aria-hidden="true" className={toast.type === 'loading' ? 'animate-spin shrink-0' : toast.type === 'error' ? 'text-white shrink-0' : 'text-green-400 shrink-0'}>{toast.type === 'loading' ? '◌' : toast.type === 'error' ? '!' : '✓'}</span>
           {toast.message}
         </div>
       )}
@@ -1135,7 +1180,7 @@ function App() {
   return (
     <ThemeProvider>
       <LanguageProvider>
-        <LoginScopedApp />
+        <ServerProvider><LoginScopedApp /></ServerProvider>
       </LanguageProvider>
     </ThemeProvider>
   );

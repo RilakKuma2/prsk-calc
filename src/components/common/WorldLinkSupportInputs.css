@@ -1,0 +1,10 @@
+.ebc-wl-support-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; flex: 1 1 280px; min-width: 0; }
+.ebc-wl-support-inputs > label { display: grid; gap: 8px; min-width: 0; font-size: 12px; font-weight: 700; color: var(--theme-text-muted); }
+.ebc-wl-support-inputs > label > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.ebc-wl-support-inputs small { font-size: 11px; font-weight: 400; }
+.ebc-wl-support-inputs > label > div { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 40px; padding: 0 10px; border: 1px solid var(--theme-border); border-radius: 8px; background: var(--theme-surface); }
+.ebc-wl-support-inputs input[type='number'] { box-sizing: border-box; width: 100%; min-width: 0; margin: 0; padding: 6px 0; border: 0; border-radius: 0; background: transparent; color: var(--theme-text); font: inherit; font-size: 16px; font-variant-numeric: tabular-nums; appearance: textfield; box-shadow: none; }
+.ebc-wl-support-inputs input::-webkit-inner-spin-button, .ebc-wl-support-inputs input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.ebc-wl-support-inputs .ebc-wl-support-readonly { background: var(--theme-surface-subtle); }
+.ebc-wl-support-inputs input[readonly] { color: var(--theme-text-muted); cursor: default; }
+.ebc-wl-support-inputs b { font-size: 12px; }

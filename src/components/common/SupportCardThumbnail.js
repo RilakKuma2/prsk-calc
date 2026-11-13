@@ -100,11 +100,9 @@ const SupportCardThumbnail = ({
             {showLevels && (
                 <>
                     {normalizedMasterRank > 0 && (
-                        <div className="support-card-master-rank">
-                            <img src={`${publicUrl}/assets/card_style/master_rank_${normalizedMasterRank}.webp`} alt={`MR${normalizedMasterRank}`} />
-                        </div>
+                        <img className="support-mastery-badge" src={`${publicUrl}/assets/card_style/masterRank_S_${normalizedMasterRank}.webp`} alt={`MR${normalizedMasterRank}`} />
                     )}
-                    <div className="support-card-skill-level">Lv.{normalizedSkillLevel}</div>
+                    <div className="support-skill-badge">Lv.{normalizedSkillLevel}</div>
                 </>
             )}
             {picker && showSkillBadge && card?.skill_effect && (() => {

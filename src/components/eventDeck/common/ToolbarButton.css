@@ -1,0 +1,206 @@
+/*
+ * Shared ToolbarButton — every action button and on/off toggle.
+ *   outline (default) : neutral bordered button
+ *   muted / soft      : quiet secondary actions
+ *   solid             : the one primary action in a group (tone color fill)
+ *   pressed           : toggled on → tinted with the tone color
+ * Colors come from styles/tokens.css.
+ */
+.toolbar-button {
+    --toolbar-accent: var(--theme-primary);
+    --toolbar-on-accent: var(--theme-on-primary);
+    --toolbar-text: var(--theme-text);
+    --toolbar-tint: var(--theme-hover-strong);
+
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: var(--control-h-sm);
+    padding: 0 12px;
+    box-sizing: border-box;
+    border: 1px solid var(--theme-border);
+    border-radius: var(--radius-sm);
+    background: var(--theme-surface);
+    color: var(--toolbar-text);
+    font: inherit;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    line-height: 1.3;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: none;
+    transition: background-color var(--duration-base) ease, border-color var(--duration-base) ease,
+        color var(--duration-base) ease, transform var(--duration-fast) ease, filter var(--duration-base) ease;
+    user-select: none;
+}
+
+/* Tones */
+.toolbar-button[data-tone="neutral"] {
+    --toolbar-accent: var(--theme-primary);
+    --toolbar-on-accent: var(--theme-on-primary);
+    --toolbar-text: var(--theme-text);
+    --toolbar-tint: var(--theme-hover-strong);
+}
+
+.toolbar-button[data-tone="purple"] {
+    --toolbar-accent: var(--color-purple);
+    --toolbar-text: var(--theme-purple-text);
+    --toolbar-tint: var(--theme-purple-soft);
+}
+
+.toolbar-button[data-tone="green"] {
+    --toolbar-accent: var(--color-green);
+    --toolbar-text: var(--theme-success-text);
+    --toolbar-tint: var(--theme-success-soft);
+}
+
+.toolbar-button[data-tone="orange"] {
+    --toolbar-accent: var(--color-orange);
+    --toolbar-text: var(--theme-warning-text);
+    --toolbar-tint: var(--theme-warning-soft);
+}
+
+.toolbar-button[data-tone="red"] {
+    --toolbar-accent: var(--color-red);
+    --toolbar-text: var(--theme-danger-text);
+    --toolbar-tint: var(--theme-red-soft);
+}
+
+.toolbar-button[data-tone="blue"] {
+    --toolbar-accent: var(--color-blue);
+    --toolbar-text: var(--theme-blue-text);
+    --toolbar-tint: var(--theme-blue-soft);
+}
+
+/* Teal is used for capture/export; it reads as the neutral primary action. */
+.toolbar-button[data-tone="teal"] {
+    --toolbar-accent: var(--theme-primary);
+    --toolbar-on-accent: var(--theme-on-primary);
+    --toolbar-text: var(--theme-text);
+    --toolbar-tint: var(--theme-hover-strong);
+}
+
+.toolbar-button[data-tone="purple"],
+.toolbar-button[data-tone="green"],
+.toolbar-button[data-tone="orange"],
+.toolbar-button[data-tone="red"],
+.toolbar-button[data-tone="blue"] {
+    --toolbar-on-accent: #ffffff;
+}
+
+/* Shapes */
+.toolbar-button[data-shape="pill"] {
+    border-radius: var(--radius-pill);
+    padding-inline: 14px;
+}
+
+/* Appearances */
+.toolbar-button[data-appearance="muted"] {
+    color: var(--theme-text-muted);
+}
+
+.toolbar-button[data-appearance="soft"] {
+    border-color: transparent;
+    background: var(--theme-surface-soft);
+    color: var(--theme-text-muted);
+}
+
+.toolbar-button:hover:not(:disabled) {
+    border-color: var(--theme-border-strong);
+    background: var(--theme-surface-subtle);
+    color: var(--toolbar-text);
+}
+
+.toolbar-button[data-appearance="soft"]:hover:not(:disabled) {
+    border-color: transparent;
+    background: var(--theme-surface-muted);
+}
+
+.toolbar-button:active:not(:disabled) {
+    transform: scale(0.97);
+}
+
+/* Solid: primary action */
+.toolbar-button[data-appearance="solid"] {
+    border-color: transparent !important;
+    background: var(--toolbar-accent) !important;
+    color: var(--toolbar-on-accent) !important;
+}
+
+.toolbar-button[data-appearance="solid"]:hover:not(:disabled) {
+    border-color: transparent !important;
+    background: var(--toolbar-accent) !important;
+    color: var(--toolbar-on-accent) !important;
+    filter: brightness(0.9);
+}
+
+html[data-theme='dark'] .toolbar-button[data-appearance="solid"]:hover:not(:disabled) {
+    filter: brightness(1.1);
+}
+
+/* Pressed toggle: tinted, not a heavy fill */
+.toolbar-button[aria-pressed="true"]:not([data-appearance="solid"]) {
+    border-color: color-mix(in srgb, var(--toolbar-accent) 45%, transparent) !important;
+    background: var(--toolbar-tint) !important;
+    color: var(--toolbar-text) !important;
+}
+
+.toolbar-button[data-tone="neutral"][aria-pressed="true"]:not([data-appearance="solid"]),
+.toolbar-button[data-tone="teal"][aria-pressed="true"]:not([data-appearance="solid"]) {
+    border-color: var(--theme-primary) !important;
+    background: var(--theme-primary) !important;
+    color: var(--theme-on-primary) !important;
+}
+
+/* Segmented group (iOS style) */
+.toolbar-button-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: var(--theme-surface-muted);
+    box-shadow: none;
+}
+
+.toolbar-button[data-shape="segment"] {
+    min-height: 28px;
+    padding: 0 12px;
+    border: 0 !important;
+    border-radius: calc(var(--radius-md) - 3px) !important;
+    background: transparent;
+    box-shadow: none !important;
+    color: var(--theme-text-muted);
+}
+
+.toolbar-button[data-shape="segment"]:hover:not(:disabled) {
+    background: transparent;
+    color: var(--theme-text);
+}
+
+.toolbar-button[data-shape="segment"][aria-pressed="true"],
+.toolbar-button[data-shape="segment"][aria-pressed="true"]:not([data-appearance="solid"]) {
+    background: var(--theme-surface-raised) !important;
+    color: var(--theme-text) !important;
+    box-shadow: var(--shadow-sm) !important;
+}
+
+/* Accessibility & disabled */
+.toolbar-button:focus-visible {
+    outline: none;
+    box-shadow: var(--theme-focus-ring) !important;
+}
+
+.toolbar-button:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    transform: none !important;
+}
+
+@media (max-width: 768px) {
+    .toolbar-button {
+        min-height: 34px;
+    }
+}

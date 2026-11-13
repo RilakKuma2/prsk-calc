@@ -9,6 +9,7 @@
     "chart.js": "^4.5.1",
     "chartjs-plugin-datalabels": "^2.2.0",
     "d3": "^7.9.0",
+    "fflate": "0.8.2",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-router-dom": "^7.18.1",
@@ -16,9 +17,11 @@
     "web-vitals": "^2.1.4"
   },
   "scripts": {
+    "sync:recognition": "node scripts/update-recognition.mjs",
+    "prestart": "npm run sync:recognition",
+    "prebuild": "npm run sync:recognition",
     "start": "react-scripts start",
     "build": "REACT_APP_BUILD_ID=$(node -p \"Date.now()\") react-scripts build",
-    "test": "react-scripts test",
     "eject": "react-scripts eject",
     "predeploy": "npm run clean && npm run build",
     "deploy": "cd build && git init && git add -A && git commit -m \"Deploy to GitHub Pages\" && git push -f https://github.com/RilakKuma2/prsk-calc.git main:gh-pages",

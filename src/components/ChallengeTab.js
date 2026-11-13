@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { synchronizeChallengeStage } from '../utils/recognitionImport';
 import { useNavigate } from 'react-router-dom';
 import ChallengeScoreTab from './ChallengeScoreTab';
 import ChallengeStageTab from './ChallengeStageTab';
@@ -14,7 +15,7 @@ import {
   updateActiveChallengePreset,
 } from '../utils/challengeProfiles';
 
-const ChallengeTab = ({ surveyData, setSurveyData, subPath }) => {
+const ChallengeTab = ({ surveyData, setSurveyData, subPath,onAutoStorageChange }) => {
   const { t, language } = useTranslation();
   const navigate = useNavigate();
   const profiles = useMemo(
@@ -32,6 +33,15 @@ const ChallengeTab = ({ surveyData, setSurveyData, subPath }) => {
       return mirrorActiveChallengePreset(previous, initialProfiles);
     });
   }, [setSurveyData, surveyData.challengeProfiles]);
+
+  const observedStage=useRef({id:null,value:undefined});
+  useEffect(()=>{
+    const stage=challengeData.currentStage;
+    const previous=observedStage.current;observedStage.current={id:selectedCharacterId,value:stage};
+    if(previous.id!==selectedCharacterId||previous.value===stage||stage==null||stage==='')return;
+    const entries=synchronizeChallengeStage(selectedCharacterId,stage);
+    if(Object.keys(entries).length)onAutoStorageChange?.(entries);
+  },[challengeData.currentStage,selectedCharacterId,onAutoStorageChange]);
 
   const commitProfiles = (transform) => {
     setSurveyData((previous) => {

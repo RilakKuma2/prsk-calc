@@ -183,8 +183,8 @@ const ScoreArtTab = ({ surveyData, setSurveyData }) => {
                         value={maxPower}
                         onChange={(e) => {
                             const val = parseFloat(e.target.value);
-                            if (val > 46) {
-                                setMaxPower('46');
+                            if (val > 55) {
+                                setMaxPower('55');
                             } else {
                                 setMaxPower(e.target.value);
                             }

@@ -1,0 +1,101 @@
+.calc-title-with-weather {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+.calc-title-with-weather h1 {
+  margin: 20px 0 12px;
+  text-align: center;
+}
+.calc-title-with-weather .calc-weather-button {
+  position: absolute;
+  left: calc(100% + 12px);
+  top: 50%;
+  transform: translateY(-50%);
+  margin: 0;
+  white-space: nowrap;
+}
+.calc-weather-button { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; padding: 3px 5px; height: auto; min-height: 0; border: 1px solid var(--theme-border); border-radius: 14px; color: var(--theme-text); background: var(--theme-surface); cursor: pointer; }
+.calc-weather-button::before { content: ''; position: absolute; inset: -4px 0; }
+.calc-weather-button:hover { background: var(--theme-surface-subtle); }
+.calc-weather-pair { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+.calc-weather-slot { display: inline-flex; min-width: 0; }
+.calc-weather-slot.is-passed { opacity: 0.45; filter: grayscale(100%); }
+.calc-weather-slot.is-passed .calc-weather-name { color: var(--theme-text-muted); }
+.calc-weather-value { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 0; }
+.calc-weather-value img { object-fit: contain; flex: none; border-radius: 50%; }
+.calc-weather-pair img, .calc-weather-pair .calc-weather-unknown { width: 25px; height: 25px; }
+.calc-weather-name { display: block; font-size: 11px; font-weight: 700; line-height: 1.1; color: var(--theme-text); white-space: nowrap; }
+.calc-weather-unknown { display: grid; place-items: center; width: 25px; height: 25px; font-size: 12px; color: var(--theme-text-muted); }
+.calc-weather-button.is-horizontal, .calc-title-with-weather .calc-weather-button:not(.is-vertical) { padding: 4px 8px; border-radius: 14px; }
+.calc-weather-button.is-horizontal .calc-weather-pair, .calc-title-with-weather .calc-weather-button:not(.is-vertical) .calc-weather-pair { flex-direction: row; gap: 10px; }
+.calc-weather-button.is-horizontal .calc-weather-slot, .calc-title-with-weather .calc-weather-button:not(.is-vertical) .calc-weather-slot { min-width: 28px; }
+.calc-weather-button.is-horizontal .calc-weather-value, .calc-title-with-weather .calc-weather-button:not(.is-vertical) .calc-weather-value { gap: 2px; }
+.calc-weather-button.is-horizontal .calc-weather-pair img, .calc-weather-button.is-horizontal .calc-weather-pair .calc-weather-unknown, .calc-title-with-weather .calc-weather-button:not(.is-vertical) .calc-weather-pair img, .calc-title-with-weather .calc-weather-button:not(.is-vertical) .calc-weather-pair .calc-weather-unknown { width: 30px; height: 30px; }
+.calc-weather-button.is-horizontal .calc-weather-name, .calc-title-with-weather .calc-weather-button:not(.is-vertical) .calc-weather-name { font-size: 12px; }
+.calc-weather-button.is-compact { height: 24px; padding: 0; border: 0; background: transparent; }
+.calc-weather-button.is-compact::before { inset: -10px 0; }
+.calc-weather-button.is-compact .calc-weather-pair { flex-direction: row; gap: 2px; }
+.calc-weather-button.is-compact img, .calc-weather-button.is-compact .calc-weather-unknown { width: 20px; height: 20px; }
+.calc-weather-button.is-compact .calc-weather-name { display: none; }
+.anniv-amatsuyu-heading { display: flex; align-items: center; gap: 4px; }
+.anniv-amatsuyu-heading > p { margin: 0; }
+.calc-weather-backdrop { position: fixed; inset: 0; z-index: 800; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--theme-overlay); }
+.calc-weather-modal { display: flex; flex-direction: column; width: min(580px, 100%); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); border: 1px solid var(--theme-border); border-radius: 18px; background: var(--theme-surface); color: var(--theme-text); overflow: hidden; text-align: left; box-shadow: var(--theme-shadow); }
+.calc-weather-modal-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 18px; border-bottom: 1px solid var(--theme-border-soft); }
+.calc-weather-modal-header h2 { margin: 0; font-size: 18px; font-weight: 700; }
+.calc-weather-modal-header p { margin: 6px 0 0; color: var(--theme-text-muted); font-size: 11px; }
+.calc-weather-close { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border: 1px solid var(--theme-border); border-radius: 8px; background: var(--theme-surface-subtle); color: var(--theme-text-muted); font-size: 24px; cursor: pointer; }
+.calc-weather-body { overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding: 0 16px 16px; }
+.calc-weather-status { padding: 32px 0; text-align: center; font-size: 13px; color: var(--theme-text-muted); }
+.calc-weather-status button { margin-top: 12px; padding: 6px 12px; border: 1px solid var(--theme-border); border-radius: 8px; color: var(--theme-text); background: var(--theme-surface-subtle); }
+.calc-weather-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+.calc-weather-table th, .calc-weather-table td { padding: 12px 6px; text-align: center; border-bottom: 1px solid var(--theme-border-soft); }
+.calc-weather-table thead th { position: sticky; top: 0; z-index: 1; background: var(--theme-surface); font-size: 11px; color: var(--theme-text-muted); }
+.calc-weather-table th:first-child { width: 42%; }
+.calc-weather-table tbody th { font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.calc-weather-table tbody th time { display: inline-block; white-space: nowrap; }
+.calc-weather-table .calc-weather-value { flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 12px; }
+.calc-weather-table .calc-weather-value img { width: 32px; height: 32px; }
+.calc-weather-table .calc-weather-name { font-size: 12px; font-weight: 600; }
+.calc-weather-table small { display: block; margin-top: 4px; color: var(--theme-text-muted); }
+.calc-weather-table tr.is-today { background: var(--theme-surface-subtle); }
+.calc-weather-today { display: inline-block; margin-left: 4px; color: #ef4444; font-weight: 700; font-size: 11px; white-space: nowrap; word-break: keep-all; }
+.calc-weather-tomorrow { display: inline-block; margin-left: 4px; color: #3b82f6; font-weight: 700; font-size: 11px; white-space: nowrap; word-break: keep-all; }
+@media (max-width: 640px) {
+    .calc-title-with-weather {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        margin: 0 auto;
+    }
+    .calc-title-with-weather h1 {
+        margin: 16px 0 4px;
+        font-size: 21px;
+    }
+    .calc-title-with-weather .calc-weather-button {
+        position: static;
+        transform: none;
+        margin: 0;
+    }
+    .calc-weather-pair img, .calc-weather-pair .calc-weather-unknown { width: 22px; height: 22px; }
+    .calc-weather-button { height: auto; padding: 2px 4px; }
+    .calc-weather-name { font-size: 9.5px; }
+    .calc-weather-pair { gap: 5px; }
+    .calc-weather-button.is-horizontal, .calc-title-with-weather .calc-weather-button:not(.is-vertical) { padding: 3px 6px; }
+    .calc-weather-button.is-horizontal .calc-weather-pair, .calc-title-with-weather .calc-weather-button:not(.is-vertical) .calc-weather-pair { gap: 8px; }
+    .calc-weather-button.is-horizontal .calc-weather-slot, .calc-title-with-weather .calc-weather-button:not(.is-vertical) .calc-weather-slot { min-width: 24px; }
+    .calc-weather-button.is-horizontal .calc-weather-pair img, .calc-weather-button.is-horizontal .calc-weather-pair .calc-weather-unknown, .calc-title-with-weather .calc-weather-button:not(.is-vertical) .calc-weather-pair img, .calc-title-with-weather .calc-weather-button:not(.is-vertical) .calc-weather-pair .calc-weather-unknown { width: 25px; height: 25px; }
+    .calc-weather-button.is-horizontal .calc-weather-name, .calc-title-with-weather .calc-weather-button:not(.is-vertical) .calc-weather-name { font-size: 10.5px; }
+    .calc-weather-button.is-compact img, .calc-weather-button.is-compact .calc-weather-unknown { width: 18px; height: 18px; }
+    .calc-weather-modal-header { padding: 16px; }
+    .calc-weather-body { padding: 0 8px 12px; }
+    .calc-weather-table th:first-child { width: 38%; }
+    .calc-weather-today, .calc-weather-tomorrow { display: block; margin-left: 0; margin-top: 2px; white-space: nowrap; word-break: keep-all; }
+    .calc-weather-table .calc-weather-value { flex-direction: column; gap: 2px; font-size: 11px; line-height: 1.2; }
+    .calc-weather-table .calc-weather-value img { width: 26px; height: 26px; }
+    .calc-weather-table .calc-weather-name { font-size: 11px; }
+}

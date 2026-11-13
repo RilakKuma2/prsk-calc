@@ -1,0 +1,364 @@
+/* ==========================================================================
+   EventHeaderBanner - Compact Event Banner + Vertical Weather Beside It
+   Left: Banner Image + Date Range & D-Day
+   Right: Mysekai Weather extending across banner + D-5 row (taller & larger)
+   ========================================================================== */
+
+.calc-event-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 100%;
+  margin: 1px 0 0 0;
+  box-sizing: border-box;
+}
+
+/* 3-Column Center-Anchored Grid:
+   Col 1: minmax(0, 1fr) -> flexible left balancing spacer
+   Col 2: auto (Banner + Date/D-Day) -> precisely centered when space permits
+   Col 3: minmax(min-content, 1fr) -> Mysekai Weather tucked beside the banner on the right
+   If space is constrained, Col 1 shrinks and the banner slides left safely without overflowing */
+.calc-event-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(min-content, 1fr);
+  align-items: stretch;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0 16px;
+}
+
+/* Left Column (Grid Column 2): Centered Banner + Date/D-Day */
+.calc-event-main-col {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  width: 154px;
+  flex-shrink: 0;
+}
+
+.calc-event-banner-shell {
+  width: 154px;
+  height: 59px;
+  position: relative;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--theme-border);
+  box-shadow: 0 1.5px 6px rgba(0, 0, 0, 0.05);
+  background: var(--theme-surface-subtle);
+  flex-shrink: 0;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.calc-event-banner-shell:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.09);
+  border-color: var(--theme-border-strong);
+}
+
+.calc-event-banner-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.12);
+  cursor: pointer;
+}
+
+.calc-event-banner-skeleton {
+  width: 154px;
+  height: 59px;
+  border-radius: 10px;
+  background: var(--theme-surface-subtle);
+  border: 1px solid var(--theme-border);
+  flex-shrink: 0;
+  animation: calc-event-skeleton-pulse 1.6s ease-in-out infinite;
+}
+
+.calc-event-date-skeleton {
+  width: 110px;
+  height: 13px;
+  margin-top: 3px;
+  border-radius: 6px;
+  background: var(--theme-surface-subtle);
+  border: 1px solid var(--theme-border);
+  animation: calc-event-skeleton-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes calc-event-skeleton-pulse {
+  0%, 100% { opacity: 0.6; }
+  50% { opacity: 0.3; }
+}
+
+/* Date Row (Beneath Banner on the left) */
+.calc-event-date-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 3px;
+  width: 100%;
+}
+
+.calc-event-dates {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--theme-text-muted);
+  letter-spacing: -0.2px;
+  line-height: 1.15;
+}
+
+.calc-event-date-item {
+  display: inline-flex;
+  align-items: center;
+}
+
+.calc-event-date-day {
+  margin-left: 1.5px;
+}
+
+.calc-event-dday-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.5px 5px;
+  border-radius: 9999px;
+  font-size: 9px;
+  font-weight: 850;
+  color: #ffffff;
+  background: #ec4899;
+  box-shadow: 0 1px 3px rgba(236, 72, 153, 0.28);
+  letter-spacing: -0.2px;
+  line-height: 1.15;
+}
+
+.calc-event-dday-badge.is-ended {
+  background: #ef4444;
+  box-shadow: 0 1px 3px rgba(239, 68, 68, 0.28);
+}
+
+/* Right Column (Grid Column 3): Taller Mysekai Weather beside the centered banner */
+.calc-event-weather-slot {
+  grid-column: 3;
+  justify-self: start;
+  margin-left: 6px;
+  display: flex;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+
+.calc-event-weather-slot .calc-weather-button {
+  height: 100%;
+  min-height: 77px;
+  padding: 4px 6px;
+  border-radius: 12px;
+  box-sizing: border-box;
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.calc-event-weather-slot .calc-weather-pair {
+  gap: 4px;
+  justify-content: center;
+}
+
+.calc-event-weather-slot .calc-weather-pair img,
+.calc-event-weather-slot .calc-weather-pair .calc-weather-unknown {
+  width: 23px;
+  height: 23px;
+}
+
+.calc-event-weather-slot .calc-weather-name {
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+/* ==========================================================================
+   Small Amatsuyu Notification Pill Below
+   ========================================================================== */
+
+.calc-amatsuyu-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin: 2px auto 0 auto;
+  width: fit-content;
+  max-width: 340px;
+  box-sizing: border-box;
+}
+
+.calc-amatsuyu-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+}
+
+.calc-amatsuyu-item {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  gap: 4px;
+  padding: 1px 6px 1px 3px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--theme-surface);
+  border: 1px solid var(--theme-border);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  box-sizing: border-box;
+}
+
+.calc-amatsuyu-avatar-wrap {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 1px solid;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--theme-surface-subtle);
+  display: grid;
+  place-items: center;
+}
+
+.calc-amatsuyu-avatar {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.calc-amatsuyu-info {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  gap: 3.5px;
+  min-width: 0;
+}
+
+.calc-amatsuyu-name {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--theme-text);
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.calc-amatsuyu-dday {
+  font-size: 8.5px;
+  font-weight: 800;
+  color: #ffffff;
+  padding: 0.5px 3.5px;
+  border-radius: 9999px;
+  white-space: nowrap;
+  line-height: 1.1;
+}
+
+.calc-amatsuyu-dates {
+  font-size: 8.5px;
+  color: var(--theme-text-muted);
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.calc-amatsuyu-dates b {
+  color: var(--theme-text);
+  font-weight: 600;
+}
+
+.calc-amatsuyu-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--theme-text-muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+  margin-left: 1px;
+  transition: color 0.15s ease;
+}
+
+.calc-amatsuyu-close:hover {
+  color: var(--theme-text);
+}
+
+/* ==========================================================================
+   Responsive Breakpoints
+   ========================================================================== */
+
+@media (max-width: 360px) {
+  .calc-event-row {
+    padding: 0 8px;
+  }
+
+  .calc-event-main-col {
+    width: 135px;
+  }
+
+  .calc-event-banner-shell,
+  .calc-event-banner-skeleton {
+    width: 135px;
+    height: 52px;
+  }
+
+  .calc-event-weather-slot .calc-weather-button {
+    min-height: 68px;
+    padding: 3px 4px;
+  }
+
+  .calc-event-weather-slot .calc-weather-pair img,
+  .calc-event-weather-slot .calc-weather-pair .calc-weather-unknown {
+    width: 18px;
+    height: 18px;
+  }
+
+  .calc-event-weather-slot .calc-weather-name {
+    font-size: 8.5px;
+  }
+
+  .calc-event-dates {
+    font-size: 9px;
+  }
+
+  .calc-event-dday-badge {
+    font-size: 8.5px;
+    padding: 0.5px 4px;
+  }
+}
+
+
+@font-face {
+  font-family: 'Fredoka';
+  src: url('../assets/fonts/fredoka/Fredoka-variable.ttf') format('truetype');
+  font-weight: 300 700;
+  font-display: swap;
+}
+.calc-event-row.is-kr {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+.calc-event-region-mark {
+  grid-column: 1;
+  align-self: center;
+  justify-self: end;
+  margin: 0 14px 12px 0;
+  font-family: 'Fredoka', sans-serif;
+  font-size: clamp(23px, 6vw, 30px);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: var(--theme-text);
+  user-select: none;
+}
+.calc-event-row.is-kr .calc-event-weather-slot { display: none; }

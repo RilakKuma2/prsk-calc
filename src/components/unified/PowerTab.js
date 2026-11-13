@@ -822,21 +822,21 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
               value={power}
               onChange={e => {
                 const val = parseFloat(e.target.value);
-                if (val > 46) {
-                  setPower('46');
+                if (val > 55) {
+                  setPower('55');
                 } else {
                   setPower(e.target.value);
                 }
               }}
               suffix={t('power.suffix_man')}
               placeholder="25.5"
-              max="46"
+              max="55"
               comparisonMode={isComparisonMode}
               valueB={powerB}
               onChangeB={e => {
                 const val = parseFloat(e.target.value);
-                if (val > 46) {
-                  setPowerB('46');
+                if (val > 55) {
+                  setPowerB('55');
                 } else {
                   setPowerB(e.target.value);
                 }

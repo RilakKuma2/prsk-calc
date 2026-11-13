@@ -1,0 +1,206 @@
+.calculator-event-deck, .calculator-event-dropdown {
+
+  /* Typeface */
+  /* Pretendard has no kana/kanji, so Japanese falls through to Noto Sans JP. */
+  --font-sans: 'Pretendard Variable', Pretendard, 'Noto Sans JP', -apple-system, BlinkMacSystemFont,
+    'Apple SD Gothic Neo', system-ui, 'Malgun Gothic', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* Type scale */
+  --text-2xs: 0.6875rem; /* 11 */
+  --text-xs: 0.75rem;    /* 12 */
+  --text-sm: 0.8125rem;  /* 13 */
+  --text-base: 0.875rem; /* 14 */
+  --text-md: 0.9375rem;  /* 15 */
+  --text-lg: 1.0625rem;  /* 17 */
+  --text-xl: 1.25rem;    /* 20 */
+  --text-2xl: 1.5rem;    /* 24 */
+  --text-3xl: 1.875rem;  /* 30 */
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --tracking-tight: -0.02em;
+  --tracking-snug: -0.01em;
+  --leading-tight: 1.3;
+  --leading-normal: 1.55;
+
+  /* Spacing (4px grid) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --page-gutter: 24px;
+  --page-max-width: 1440px;
+  --nav-height: 48px;
+
+  /* Shape */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-2xl: 24px;
+  --radius-pill: 999px;
+
+  /* Control sizes */
+  --control-h-sm: 30px;
+  --control-h: 36px;
+  --control-h-lg: 44px;
+
+  /* Motion */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-slow: 260ms;
+
+
+--shadow-overlay:var(--theme-shadow);--color-black:#111;--color-white:#fff;--theme-on-primary:var(--theme-surface);--theme-hover-strong:var(--theme-surface-muted);--theme-hover:var(--theme-surface-soft);--theme-surface-raised:var(--theme-surface);--theme-focus-ring:0 0 0 3px var(--theme-accent-soft);
+}
+.sub-tab-container {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0;
+  margin-bottom: var(--space-3);
+  padding: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  touch-action: pan-x;
+}
+.sub-tab-container::-webkit-scrollbar {
+  display: none;
+}
+.sub-tab-button {
+  position: relative;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 9px 12px 11px;
+  border: 0 !important;
+  border-radius: 0;
+  color: var(--theme-text-subtle);
+  background: transparent !important;
+  box-shadow: none !important;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+  transition: color var(--duration-base) ease;
+}
+.sub-tab-button::after {
+  content: '';
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 2px;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--theme-text);
+  transform: scaleX(0);
+  transition: transform var(--duration-base) var(--ease-standard);
+}
+.sub-tab-button:hover {
+  color: var(--theme-text);
+  transform: none !important;
+}
+.sub-tab-button.active,
+html[data-theme='dark'] .sub-tab-button.active {
+  color: var(--theme-text) !important;
+  background: transparent !important;
+  font-weight: var(--weight-bold);
+}
+.sub-tab-button.active::after {
+  transform: scaleX(1);
+}
+.floating-modal-close {
+  z-index: 250;
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 34px;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  color: var(--theme-text-muted);
+  background: var(--theme-surface-soft);
+  box-shadow: none;
+  font: inherit;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease, transform var(--duration-fast) ease;
+}
+.floating-modal-close > svg {
+  display: block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.floating-modal-close.is-absolute {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  left: auto;
+}
+.floating-modal-close.is-sticky {
+  position: sticky;
+  top: 12px;
+  right: 12px;
+  left: auto;
+  align-self: flex-end;
+  /* Sticky boxes are constrained by parent padding; paint the button at the modal edge. */
+  translate: var(--close-parent-right, 0px) calc(-1 * var(--close-parent-top, 0px));
+  margin: 12px 12px calc(-46px - var(--close-parent-gap, 0px)) auto;
+}
+.floating-modal-close:hover,
+.floating-modal-close:focus-visible {
+  color: var(--theme-text);
+  background: var(--theme-surface-muted);
+}
+.floating-modal-close:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 2px;
+}
+.floating-modal-close:active {
+  transform: scale(0.92);
+}
+.loading-spinner-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: var(--space-10);
+  box-sizing: border-box;
+}
+.loading-spinner {
+  box-sizing: border-box;
+  border: 3px solid var(--theme-surface-muted);
+  border-top-color: var(--theme-text-muted);
+  border-radius: 50%;
+  animation: ui-spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+.calculator-event-deck { position:fixed;inset:0;z-index:10001;display:flex;align-items:center;justify-content:center;background:var(--theme-overlay);font-family:var(--font-sans); }
+.calculator-event-deck .event-deck-overlay { display:flex;align-items:center;justify-content:center;width:100%;height:100%; }
+.calculator-event-deck .event-deck-dialog { max-height:calc(100dvh - 32px); }
+.calculator-event-deck .support-card-thumb { width:100%;height:auto;aspect-ratio:1; }
+.calculator-event-deck .support-skill-badge {font-size:clamp(7px,17cqw,11px);}
+.event-deck-result-heading {display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);margin-bottom:var(--space-2);}
+.event-deck-result-heading .event-deck-result-title {margin-bottom:0;}
+.calculator-event-dropdown.custom-dropdown-menu { z-index:10004; }
+.calculator-event-deck, .calculator-event-dropdown { --theme-primary:var(--theme-text); }
+.calculator-event-deck .event-deck-settings input { min-height:var(--control-h);padding:var(--space-1) var(--space-2);border:1px solid var(--theme-border);border-radius:var(--radius-sm);background:var(--theme-surface);color:var(--theme-text); }
+@keyframes ui-spin { to { transform:rotate(360deg); } }

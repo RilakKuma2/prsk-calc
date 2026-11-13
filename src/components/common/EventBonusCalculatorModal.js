@@ -1,12 +1,17 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useTranslation } from '../../contexts/LanguageContext';
 import { getCardCharacterId, SUPPORT_CHARACTERS } from '../../utils/supportCardUtils';
 import SupportCardPickerModal from './SupportCardPickerModal';
+import './EventDeckRecommendationModal.css';
+import { hasImportedCardInfo, normalizeRecommendationSupportBonus, recommendationControls } from '../../utils/deckRecommendation';
+import WorldLinkSupportInputs from './WorldLinkSupportInputs';
+import { CARD_COLLECTION_KEY,RECOGNITION_UPDATED } from '../../utils/recognitionImport';
+import { AREA_EFFECTS_KEY, AREA_UNIT_KEYS, markSimulatorRanksEntered, simulatorRanksEntered, changeMixedArea, projectAreaEffects, storeSimulatorAreaEdits, SIMULATOR_AREA_OPENED } from '../../utils/simulatorArea';
 import EventOverrideDropdown from './EventOverrideDropdown';
 import { calculateSlotSkillValues, resolveSupportUnit } from '../../utils/deckUtils';
 import {
     EVENT_ATTRS, EVENT_UNITS, ORIGINAL_CHAR_UNIT, VS_CHAR_IDS,
-    DEFAULT_AUTO_EVENT_OVERRIDE, loadAutoEventOverride
+    DEFAULT_AUTO_EVENT_OVERRIDE, watchAutoEventOverride
 } from '../../utils/eventInfoUtils';
 import { API_BASE_URL, ASSET_BASE_URL, SUITE_ASSET_BASE_URL, joinUrl } from '../../config/env';
 import {
@@ -17,6 +22,9 @@ import {
 } from '../../utils/safeStorage';
 import useModalAccessibility from '../../hooks/useModalAccessibility';
 
+const EventDeckRecommendationModal = lazy(() => import('./EventDeckRecommendationModal'));
+const AccountImportButton = lazy(() => import('../recognition/AccountImportButton'));
+
 export const DEFAULT_AREA_VALUES = {
     unit: 10,
     gate: 0,
@@ -25,6 +33,7 @@ export const DEFAULT_AREA_VALUES = {
     characterArea: 20,
     characterRank: 51,
     characterNui: 0,
+    multiUnit: 0,
 };
 
 const CARD_API_URL = joinUrl(API_BASE_URL, 'api/cards');
@@ -43,7 +52,6 @@ const getCanvasPowerBonus = (card) => {
     if (rarity === '1') return 300;
     return 0;
 };
-const DEFAULT_CHARACTER_RANK = 51;
 const GATE_LEVEL_POWER_BONUS = 0.1;
 const UNIT_EVENT_LIMITED_CHARACTER_RANK_OFFSET = 40;
 const POWER_PARAM_KEYS = ['param1', 'param2', 'param3'];
@@ -101,7 +109,7 @@ const normalizeMainDeckSlots = (value) => {
     ));
 };
 
-const readPresetNumber = (key) => {
+export const readPresetNumber = (key) => {
     const value = Number(readStorageItem(key, '1'));
     return Number.isInteger(value) && value >= 1 && value <= 3 ? value : 1;
 };
@@ -135,7 +143,7 @@ const normalizeRankInput = (value) => {
     if (value === '') return '';
     const numeric = Number(String(value).replace(/[^\d]/g, ''));
     if (!Number.isFinite(numeric)) return '';
-    return Math.max(0, numeric > 50 ? DEFAULT_CHARACTER_RANK : Math.min(50, numeric));
+    return Math.max(0, numeric);
 };
 
 const formatBonus = (value) => {
@@ -147,7 +155,7 @@ const formatCharacterRank = (value) => {
     if (value === '') return '';
     const numeric = Number(value);
     if (!Number.isFinite(numeric)) return '';
-    return numeric > 50 ? '50+' : String(numeric);
+    return String(numeric);
 };
 
 const getMasterRankPowerBonusStep = (slot) => {
@@ -209,9 +217,10 @@ const calculateSeparatedPercentBonus = (power, percent) => {
         + (fractionalPercent > 0 ? calculateCardPercentBonus(power, fractionalPercent) : 0);
 };
 
-const calculateAreaItemPowerBonus = (power, characterAreaPercent, unitBonus, attrBonus) => {
+const calculateAreaItemPowerBonus = (power, characterAreaPercent, unitBonus, attrBonus, commonBonus = 0) => {
     return calculateCardPercentBonus(power, characterAreaPercent)
         + calculateCardPercentBonus(power, unitBonus)
+        + calculateCardPercentBonus(power, commonBonus)
         + calculateSeparatedPercentBonus(power, attrBonus);
 };
 
@@ -221,6 +230,7 @@ const isUnitEventLimitedCard = (card) => {
 };
 
 const createDefaultAreaSettings = () => ({
+    multiUnit: DEFAULT_AREA_VALUES.multiUnit,
     units: AREA_UNIT_OPTIONS.reduce((acc, unit) => ({ ...acc, [unit.key]: DEFAULT_AREA_VALUES.unit }), {}),
     gates: AREA_UNIT_OPTIONS.reduce((acc, unit) => ({ ...acc, [unit.key]: DEFAULT_AREA_VALUES.gate }), {}),
     attrs: AREA_ATTR_OPTIONS.reduce((acc, attr) => ({ ...acc, [attr.key]: DEFAULT_AREA_VALUES.attr }), {}),
@@ -238,6 +248,7 @@ const createDefaultAreaSettings = () => ({
 const mergeAreaSettings = (settings = {}) => {
     const defaults = createDefaultAreaSettings();
     return {
+        multiUnit: settings.multiUnit === undefined || settings.multiUnit === '' ? defaults.multiUnit : settings.multiUnit,
         titlePower: settings.titlePower === undefined || settings.titlePower === '' ? defaults.titlePower : settings.titlePower,
         units: AREA_UNIT_OPTIONS.reduce((acc, unit) => {
             const saved = settings.units?.[unit.key];
@@ -267,7 +278,7 @@ const mergeAreaSettings = (settings = {}) => {
                 [character.id]: {
                     ...defaults.characters[character.id],
                     ...saved,
-                    area: saved.area === undefined || saved.area === '' ? defaults.characters[character.id].area : saved.area,
+                    area: saved.area === undefined || saved.area === '' ? defaults.characters[character.id].area + (Number(settings.multiUnit) || 0) : saved.area,
                     nui: saved.nui === undefined || saved.nui === '' ? defaults.characters[character.id].nui : saved.nui,
                 },
             };
@@ -275,12 +286,21 @@ const mergeAreaSettings = (settings = {}) => {
     };
 };
 
-const getAreaPowerSummary = (slots, areaSettings) => {
+export const getAreaPowerSummary = (slots, areaSettings) => {
     const filledSlots = slots.filter(slot => slot?.card);
     const attrs = filledSlots.map(slot => (slot.card.attr || slot.card.cardAttr || slot.card.attribute || '').toLowerCase()).filter(Boolean);
     const units = filledSlots.map(slot => resolveSupportUnit(slot.card)).filter(Boolean);
     const allSameAttr = attrs.length === MAIN_DECK_SLOT_COUNT && new Set(attrs).size === 1;
-    const allSameUnit = units.length === MAIN_DECK_SLOT_COUNT && new Set(units).size === 1;
+    const unitIndex = Object.values(AREA_UNIT_KEYS);
+    const unitMasks = filledSlots.map(slot => {
+        const unit = unitIndex.indexOf(resolveSupportUnit(slot.card));
+        const native = (getCardCharacterId(slot.card) || slot.card?.characterId) > 20 ? 0 : unit;
+        return (1 << native) | (1 << unit);
+    });
+    const matchingUnits = filledSlots.length === MAIN_DECK_SLOT_COUNT ? unitMasks.reduce((mask, value) => mask & value, 63) : 0;
+    const allSameUnit = matchingUnits !== 0;
+    const multipleUnits = new Set(units).size > 1;
+    const common = Number(areaSettings.multiUnit) || 0;
 
     const slotPowers = slots.map(slot => {
         const rawPowerParams = getCardPowerParams(slot?.card);
@@ -307,18 +327,17 @@ const getAreaPowerSummary = (slots, areaSettings) => {
             };
         }
 
-        const charId = getCardCharacterId(slot.card);
+        const charId = getCardCharacterId(slot.card) || slot.card?.characterId;
         const attr = (slot.card.attr || slot.card.cardAttr || slot.card.attribute || '').toLowerCase();
         const unit = resolveSupportUnit(slot.card);
         const charSettings = areaSettings.characters?.[charId] || {};
         const charRank = Number(charSettings.rank);
         const charRankBonus = Math.min(Number.isFinite(charRank) ? charRank : 0, 50) * 0.1;
-        const characterAreaPercent = Number(charSettings.area || 0);
+        const characterAreaPercent = Math.max(0, +(Number(charSettings.area || 0) - common).toFixed(6));
         const furniturePercent = Number(charSettings.nui || 0);
         const isVsChar = charId >= 21;
         const hasSubUnit = isVsChar && unit !== 'none';
 
-        let unitBonus;
         let gateBonusPercent;
 
         if (isVsChar) {
@@ -326,32 +345,23 @@ const getAreaPowerSummary = (slots, areaSettings) => {
                 // 서브유닛 있는 버싱: 게이트는 서브유닛 게이트
                 const rawGate = Number(areaSettings.gates?.[unit] || 0);
                 gateBonusPercent = rawGate * GATE_LEVEL_POWER_BONUS;
-
-                // 유닛 에어리어: allSameUnit이면 항상 서브유닛 에어리어(×2), 아니면 max(버싱, 서브유닛)
-                const vsUnitRaw = Number(areaSettings.units?.['none'] || 0);
-                const subUnitRaw = Number(areaSettings.units?.[unit] || 0);
-                if (allSameUnit) {
-                    unitBonus = subUnitRaw * 2;
-                } else {
-                    unitBonus = Math.max(vsUnitRaw, subUnitRaw);
-                }
             } else {
                 // 서브유닛 없는 버싱: 게이트는 전체 게이트 중 최댓값
                 const allGateValues = AREA_UNIT_OPTIONS.map(opt => Number(areaSettings.gates?.[opt.key] || 0));
                 const maxGate = Math.max(...allGateValues);
                 gateBonusPercent = maxGate * GATE_LEVEL_POWER_BONUS;
-
-                // 유닛 에어리어: 오직 버싱(none) 에어리어만
-                unitBonus = Number(areaSettings.units?.['none'] || 0) * (allSameUnit ? 2 : 1);
             }
         } else {
-            unitBonus = Number(areaSettings.units?.[unit] || 0) * (allSameUnit ? 2 : 1);
             gateBonusPercent = Number(areaSettings.gates?.[unit] || 0) * GATE_LEVEL_POWER_BONUS;
         }
+        const applicableUnits = isVsChar ? [...new Set(['none', unit])] : [unit];
+        const normalUnitBonus = Math.max(0, ...applicableUnits.map(key => Number(areaSettings.units?.[key] || 0)));
+        let unitBonus = Math.max(0, ...applicableUnits.map(key => Number(areaSettings.units?.[key] || 0) * (matchingUnits & (1 << unitIndex.indexOf(key)) ? 2 : 1)));
+        if (multipleUnits) unitBonus = Math.max(unitBonus, normalUnitBonus + common);
         const attrBonus = Number(areaSettings.attrs?.[attr] || 0) * (allSameAttr ? 2 : 1);
-        const areaItemPercent = characterAreaPercent + unitBonus + attrBonus;
+        const areaItemPercent = characterAreaPercent + common + unitBonus + attrBonus;
         const areaPercent = areaItemPercent + charRankBonus + gateBonusPercent;
-        const areaItemBonus = calculateAreaItemPowerBonus(basePower, characterAreaPercent, unitBonus, attrBonus);
+        const areaItemBonus = calculateAreaItemPowerBonus(basePower, characterAreaPercent, unitBonus, attrBonus, common);
         const characterRankBasePower = Math.max(0, basePower - (isUnitEventLimitedCard(slot.card) ? UNIT_EVENT_LIMITED_CHARACTER_RANK_OFFSET : 0));
         const characterRankPowerBonus = calculateCardPercentBonus(characterRankBasePower, charRankBonus);
         const gateBonus = Math.floor(basePower * gateBonusPercent / 100);
@@ -549,20 +559,60 @@ const MainDeckPreviewCard = ({ rarityKey, masterRank = 0, skillLevel = 1, skillT
     );
 };
 
-const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) => {
+export const readSimulatorAreaSettings = (activeNum = readPresetNumber('ebc_active_area_preset')) => {
+
+    if (activeNum === 1 && readStorageItem('ebc_area_preset_1') === null) {
+        const oldSettings = readStorageItem('ebc_area_settings');
+        if (oldSettings) {
+            writeStorageItem('ebc_area_preset_1', oldSettings);
+        }
+    }
+
+    const saved = readJsonStorage(`ebc_area_preset_${activeNum}`, null, isPlainObject);
+    return projectAreaEffects(saved ? mergeAreaSettings(saved) : createDefaultAreaSettings(), readJsonStorage(AREA_EFFECTS_KEY, {}).effects || {});
+};
+
+export const getMissingSimulatorAreaInputs = (areaSettings, activeAreaPreset, t) => {
+    const untouched = [];
+    try {
+        if (Object.values(areaSettings.units || {}).every(v => Number(v) === DEFAULT_AREA_VALUES.unit)) untouched.push(t('support.unit') || '유닛');
+        if (Object.values(areaSettings.attrs || {}).every(v => Number(v) === DEFAULT_AREA_VALUES.attr)) untouched.push(t('support.type') || '타입');
+        if (Object.values(areaSettings.gates || {}).every(v => Number(v) === DEFAULT_AREA_VALUES.gate)) untouched.push(t('support.gate') || '게이트');
+
+        let characterAreaUntouched = true;
+        let characterNuiUntouched = true;
+        for (const charId of Object.keys(areaSettings.characters || {})) {
+            const charS = areaSettings.characters[charId] || {};
+            if (Number(charS.area) - (Number(areaSettings.multiUnit) || 0) !== DEFAULT_AREA_VALUES.characterArea) characterAreaUntouched = false;
+            if (Number(charS.nui) !== DEFAULT_AREA_VALUES.characterNui) characterNuiUntouched = false;
+        }
+        if (characterAreaUntouched) untouched.push(t('support.character') || '캐릭터');
+        if (characterNuiUntouched) untouched.push(t('support.nui') || '누이');
+        if (!simulatorRanksEntered(areaSettings, activeAreaPreset, DEFAULT_AREA_VALUES.characterRank)) untouched.push(t('support.character_rank_short'));
+    } catch (e) {
+        console.error(e);
+    }
+    return untouched;
+};
+
+
+const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, initialRecommendation = false }) => {
     const { t, language } = useTranslation();
     const [isWorldLink, setIsWorldLink] = useState(() => readJsonStorage(
         'ebc_is_world_link',
         false,
         value => typeof value === 'boolean'
     ));
-    const [supportBonus, setSupportBonus] = useState(() => readStorageItem('ebc_support_bonus', ''));
+    const [supportBonus, setSupportBonus] = useState(() => normalizeRecommendationSupportBonus(readStorageItem('ebc_support_bonus')));
     const [eventOverride, setEventOverride] = useState(() => {
         const base = readJsonStorage('ebc_event_override', DEFAULT_AUTO_EVENT_OVERRIDE, isPlainObject);
         // Ensure detailOpen/characters/characterOrder fields exist
         return { detailOpen: false, characters: {}, characterOrder: [], ...base };
     });
     const [autoEventOverride, setAutoEventOverride] = useState(DEFAULT_AUTO_EVENT_OVERRIDE);
+    const [autoEventReady, setAutoEventReady] = useState(false);
+    const recommendedEventOverride = useRef(null);
+    const autoRecommendationOpened = useRef(false);
     const [isManualEvent, setIsManualEvent] = useState(() => readJsonStorage(
         'ebc_is_manual_event',
         false,
@@ -580,19 +630,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
         return normalizeMainDeckSlots(saved);
     });
     const [activeAreaPreset, setActiveAreaPreset] = useState(() => readPresetNumber('ebc_active_area_preset'));
-    const [areaSettings, setAreaSettings] = useState(() => {
-        const activeNum = readPresetNumber('ebc_active_area_preset');
-        
-        if (activeNum === 1 && readStorageItem('ebc_area_preset_1') === null) {
-            const oldSettings = readStorageItem('ebc_area_settings');
-            if (oldSettings) {
-                writeStorageItem('ebc_area_preset_1', oldSettings);
-            }
-        }
-        
-        const saved = readJsonStorage(`ebc_area_preset_${activeNum}`, null, isPlainObject);
-        return saved ? mergeAreaSettings(saved) : createDefaultAreaSettings();
-    });
+    const [areaSettings, setAreaSettings] = useState(() => readSimulatorAreaSettings());
     const [isAreaPanelOpen, setIsAreaPanelOpen] = useState(false);
     const [isPowerDetailOpen, setIsPowerDetailOpen] = useState(false);
     const [isCharPickerOpen, setIsCharPickerOpen] = useState(false);
@@ -617,6 +655,24 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
     const [cards, setCards] = useState([]);
     const [cardsLoading, setCardsLoading] = useState(false);
     const [cardsError, setCardsError] = useState('');
+    const [ownedCardIds,setOwnedCardIds] = useState(() => readJsonStorage(CARD_COLLECTION_KEY,{}).ownedCardIds || []);
+    const [recommendationRequest, setRecommendationRequest] = useState(null);
+    useEffect(() => { if (!isOpen) setRecommendationRequest(null); }, [isOpen]);
+    useEffect(() => { if (isOpen) window.dispatchEvent(new CustomEvent(SIMULATOR_AREA_OPENED)); }, [isOpen]);
+    useEffect(() => {
+        if(!isOpen)return;
+        const refresh = event => {
+            setOwnedCardIds(readJsonStorage(CARD_COLLECTION_KEY,{}).ownedCardIds || []);
+            if(event?.detail?.kind==='card'&&!isManualEvent){
+                setSlots(normalizeMainDeckSlots(readJsonStorage(`ebc_preset_${activePreset}`,readJsonStorage('ebc_main_deck_slots',[]))));
+            }
+            if(['furniture','area','character'].includes(event?.detail?.kind)){
+                setAreaSettings(mergeAreaSettings(readJsonStorage(`ebc_area_preset_${activeAreaPreset}`,{})));
+            }
+        };
+        refresh();window.addEventListener(RECOGNITION_UPDATED,refresh);
+        return () => window.removeEventListener(RECOGNITION_UPDATED,refresh);
+    },[isOpen,isManualEvent,activePreset,activeAreaPreset]);
     const mainDialogRef = useModalAccessibility({ isOpen, onClose });
     const areaDialogRef = useModalAccessibility({ isOpen: isAreaPanelOpen, onClose: () => setIsAreaPanelOpen(false) });
     const batchDialogRef = useModalAccessibility({ isOpen: isBatchAreaModalOpen, onClose: () => setIsBatchAreaModalOpen(false) });
@@ -745,19 +801,19 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
     }, [eventOverride]);
 
     useEffect(() => {
-        let cancelled = false;
-        if (isOpen && !isManualEvent) {
-            loadAutoEventOverride()
-                .then(autoData => {
-                    if (!cancelled && autoData) {
-                        setAutoEventOverride(autoData);
-                        setEventOverride(autoData);
-                        setIsWorldLink(autoData.attr === 'wl');
-                    }
-                })
-                .catch(err => console.warn('Failed to auto load event override', err));
-        }
-        return () => { cancelled = true; };
+        if (!isOpen || isManualEvent) return;
+        setAutoEventReady(false);
+        return watchAutoEventOverride(autoData => {
+            setAutoEventOverride(autoData);
+            const next = recommendedEventOverride.current || autoData;
+            recommendedEventOverride.current = null;
+            setEventOverride(next);
+            setIsWorldLink(next.attr === 'wl');
+            setAutoEventReady(true);
+        }, err => {
+            console.warn('Failed to auto load event override', err);
+            setAutoEventReady(true);
+        });
     }, [isOpen, isManualEvent]);
 
     const updateEventUnit = useCallback((unitKey) => {
@@ -947,14 +1003,14 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
         });
     };
 
+    const editAreaSettings = (next, keys) => {
+        setAreaSettings(next);
+        storeSimulatorAreaEdits(next, keys);
+    };
+
     const updateAreaUnit = (unitKey, value) => {
-        setAreaSettings(prev => ({
-            ...prev,
-            units: {
-                ...prev.units,
-                [unitKey]: normalizeBonusInput(value, 20),
-            },
-        }));
+        editAreaSettings({ ...areaSettings, units: { ...areaSettings.units, [unitKey]: normalizeBonusInput(value, 20) } },
+            [`unit:${Object.keys(AREA_UNIT_KEYS).find(key => AREA_UNIT_KEYS[key] === unitKey)}`]);
     };
 
     const updateAreaGate = (unitKey, value) => {
@@ -962,20 +1018,16 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
             ...prev,
             gates: {
                 ...prev.gates,
-                [unitKey]: normalizeLevelInput(value, 40),
+                [unitKey]: normalizeLevelInput(value, 70),
             },
         }));
     };
 
     const updateAreaAttr = (attrKey, value) => {
-        setAreaSettings(prev => ({
-            ...prev,
-            attrs: {
-                ...prev.attrs,
-                [attrKey]: normalizeBonusInput(value, 20),
-            },
-        }));
+        editAreaSettings({ ...areaSettings, attrs: { ...areaSettings.attrs, [attrKey]: normalizeBonusInput(value, 20) } }, [`attribute:${attrKey}`]);
     };
+
+    const updateMixedArea = value => editAreaSettings(changeMixedArea(areaSettings, normalizeBonusInput(value, 20)), ['multiUnit']);
 
     const updateTitlePower = (value) => {
         setAreaSettings(prev => ({
@@ -985,21 +1037,24 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
     };
 
     const updateCharacterArea = (charId, key, value) => {
-        const maxByKey = { area: 40, nui: 10 };
+        const maxByKey = { area: 40 + (Number(areaSettings.multiUnit) || 0), nui: 10 };
         const nextValue = key === 'rank'
             ? normalizeRankInput(value)
             : normalizeBonusInput(value, maxByKey[key] || 30);
 
-        setAreaSettings(prev => ({
-            ...prev,
+        const next = {
+            ...areaSettings,
             characters: {
-                ...prev.characters,
+                ...areaSettings.characters,
                 [charId]: {
-                    ...prev.characters?.[charId],
+                    ...areaSettings.characters?.[charId],
                     [key]: nextValue,
                 },
             },
-        }));
+        };
+        if (key === 'rank' && nextValue !== '') markSimulatorRanksEntered(activeAreaPreset);
+        if (key === 'area') editAreaSettings(next, [`character:${charId}`]);
+        else setAreaSettings(next);
     };
 
 
@@ -1025,21 +1080,22 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
     };
 
     const applyBatchAreaSettings = () => {
-        setAreaSettings(prev => ({
-            ...prev,
+        markSimulatorRanksEntered(activeAreaPreset);
+        editAreaSettings({
+            ...areaSettings,
             units: AREA_UNIT_OPTIONS.reduce((acc, unit) => ({ ...acc, [unit.key]: batchAreaSettings.unit }), {}),
             gates: AREA_UNIT_OPTIONS.reduce((acc, unit) => ({ ...acc, [unit.key]: batchAreaSettings.gate }), {}),
             attrs: AREA_ATTR_OPTIONS.reduce((acc, attr) => ({ ...acc, [attr.key]: batchAreaSettings.attr }), {}),
             characters: SUPPORT_CHARACTERS.reduce((acc, character) => ({
                 ...acc,
                 [character.id]: {
-                    ...prev.characters?.[character.id],
+                    ...areaSettings.characters?.[character.id],
                     area: batchAreaSettings.characterArea,
                     rank: batchAreaSettings.characterRank,
                     nui: batchAreaSettings.characterNui,
                 },
             }), {}),
-        }));
+        });
         setIsBatchAreaModalOpen(false);
     };
 
@@ -1076,48 +1132,44 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
         return getAreaPowerSummary(slots, areaSettings);
     }, [slots, areaSettings]);
 
-    const isAreaDefault = useMemo(() => {
-        try {
-            if (areaSettings.titlePower !== DEFAULT_AREA_VALUES.titlePower) return false;
-            for (const key of Object.keys(areaSettings.units || {})) {
-                if (areaSettings.units[key] !== DEFAULT_AREA_VALUES.unit) return false;
-            }
-            for (const key of Object.keys(areaSettings.attrs || {})) {
-                if (areaSettings.attrs[key] !== DEFAULT_AREA_VALUES.attr) return false;
-            }
-            for (const charId of Object.keys(areaSettings.characters || {})) {
-                const charS = areaSettings.characters[charId] || {};
-                if (Number(charS.area) !== DEFAULT_AREA_VALUES.characterArea) return false;
-                if (Number(charS.rank) !== DEFAULT_AREA_VALUES.characterRank) return false;
-                if (Number(charS.nui) !== DEFAULT_AREA_VALUES.characterNui) return false;
-            }
-            return true;
-        } catch (e) {
-            return false;
-        }
-    }, [areaSettings]);
+    const untouchedElements = useMemo(() => getMissingSimulatorAreaInputs(areaSettings, activeAreaPreset, t), [areaSettings, activeAreaPreset, t]);
 
-    const untouchedElements = useMemo(() => {
-        const untouched = [];
-        try {
-            if (Object.values(areaSettings.units || {}).every(v => Number(v) === DEFAULT_AREA_VALUES.unit)) untouched.push(t('support.unit') || '유닛');
-            if (Object.values(areaSettings.attrs || {}).every(v => Number(v) === DEFAULT_AREA_VALUES.attr)) untouched.push(t('support.type') || '타입');
-            if (Object.values(areaSettings.gates || {}).every(v => Number(v) === DEFAULT_AREA_VALUES.gate)) untouched.push(t('support.gate') || '게이트');
-            
-            let characterAreaUntouched = true;
-            let characterNuiUntouched = true;
-            for (const charId of Object.keys(areaSettings.characters || {})) {
-                const charS = areaSettings.characters[charId] || {};
-                if (Number(charS.area) !== DEFAULT_AREA_VALUES.characterArea) characterAreaUntouched = false;
-                if (Number(charS.nui) !== DEFAULT_AREA_VALUES.characterNui) characterNuiUntouched = false;
-            }
-            if (characterAreaUntouched) untouched.push(t('support.character') || '캐릭터');
-            if (characterNuiUntouched) untouched.push(t('support.nui') || '누이');
-        } catch (e) {
-            console.error(e);
+    const recommendDeck = useCallback(() => {
+        const collection = readJsonStorage(CARD_COLLECTION_KEY, {});
+        if (!hasImportedCardInfo(collection)) {
+            window.dispatchEvent(new CustomEvent('show-toast', { detail: { type: 'error', duration: 2400, message: t('support.recommend_import_required') } }));
+            return;
         }
-        return untouched;
-    }, [areaSettings, t]);
+        const automatic = !isManualEvent && eventOverride === autoEventOverride && isWorldLink === (autoEventOverride.attr === 'wl');
+        setRecommendationRequest({ cards, collection, areaSettings, eventOverride, isWorldLink, supportBonus, missingInputs: untouchedElements,
+            eventControls: automatic ? {} : recommendationControls(eventOverride, isWorldLink) });
+    }, [cards, areaSettings, eventOverride, autoEventOverride, isManualEvent, isWorldLink, supportBonus, untouchedElements, t]);
+    useEffect(() => {
+        if (!isOpen) { autoRecommendationOpened.current = false; return; }
+        if (!initialRecommendation || autoRecommendationOpened.current) return;
+        if (!isManualEvent && !autoEventReady && hasImportedCardInfo(readJsonStorage(CARD_COLLECTION_KEY, {}))) return;
+        autoRecommendationOpened.current = true;
+        recommendDeck();
+    }, [isOpen, initialRecommendation, isManualEvent, autoEventReady, recommendDeck]);
+    const applyRecommendedDeck = (deck, recommendedCards = cards, context = {}) => {
+        const cardsById = new Map(recommendedCards.map(card => [Number(card.id), card]));
+        const nextEventOverride = context.eventOverride || eventOverride;
+        if (context.eventOverride) {
+            setEventOverride(nextEventOverride);
+            if (isManualEvent || !autoEventReady) recommendedEventOverride.current = nextEventOverride;
+        }
+        const nextWorldLink = context.isWorldLink ?? isWorldLink;
+        setIsWorldLink(nextWorldLink);
+        if (nextWorldLink) setSupportBonus(normalizeRecommendationSupportBonus(deck.supportBonus));
+        setIsManualEvent(false);
+        setSlots(normalizeMainDeckSlots(deck.members.map(member => {
+            const card = cardsById.get(member.cardId), birthday = card?.type === 'Birthday' || card?.type === 'Anniversary';
+            const bonus = checkCardBonus(card, nextEventOverride);
+            return { card, rarityKey: birthday ? 'birthday' : `rarity${Number(card?.rarity)}`, masterRank: member.masterRank,
+                skillLevel: member.skillLevel, canvas: true, typeMatched: bonus.typeMatched, featured: bonus.featured, pickup: shouldCardBePickup(card, nextEventOverride) };
+        })));
+        setRecommendationRequest(null);
+    };
 
     const powerDetailRows = useMemo(() => {
         return [
@@ -1143,7 +1195,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
     if (!isOpen) return null;
 
     return (
-        <div className="ebc-backdrop" onMouseDown={onClose}>
+        <div className="ebc-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
             <div
                 ref={mainDialogRef}
                 role="dialog"
@@ -1155,6 +1207,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
             >
                 <div className="ebc-header">
                     <h2 id="ebc-main-title">{t('support.deck_simulator') || '덱 시뮬레이터'}</h2>
+                    <Suspense fallback={null}><AccountImportButton kind="card" className="ebc-optimal-import" /></Suspense>
                     <button type="button" className="ebc-close-btn" onClick={onClose} aria-label={t('support.close') || '닫기'}>✕</button>
                 </div>
 
@@ -1188,6 +1241,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
                             >
                                 <span>{t('support.area_settings') || '에어리어'}</span>
                             </button>
+                            <button type="button" className="ebc-area-open-btn ebc-recommend-trigger" onClick={recommendDeck}>{t('support.recommend_deck')}</button>
                         </div>
 
                         {/* Options Row (Dropdowns & Inputs) */}
@@ -1326,22 +1380,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
                                     </div>
                                 )}
 
-                                {isWorldLink && (
-                                    <div className="ebc-support-bonus-inline" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: '150px' }}>
-                                        <label style={{ fontSize: '14px', fontWeight: 'bold', color: '#64748b', whiteSpace: 'nowrap' }}>{t('support.support_bonus')}</label>
-                                        <div className="ebc-input-wrapper" style={{ flex: 1 }}>
-                                            <input
-                                                type="number"
-                                                value={supportBonus}
-                                                onChange={(e) => setSupportBonus(e.target.value)}
-                                                placeholder="0"
-                                                className="ebc-support-input"
-                                                style={{ margin: 0, padding: 0, lineHeight: '1' }}
-                                            />
-                                            <span className="ebc-input-suffix">%</span>
-                                        </div>
-                                    </div>
-                                )}
+                                {isWorldLink && <WorldLinkSupportInputs value={supportBonus} onChange={setSupportBonus} />}
                             </div>
                         )}
                     </div>
@@ -1359,12 +1398,10 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
                                 >
                                     i
                                 </button>
-                                {isAreaDefault && (
-                                    <span style={{ marginLeft: '8px', fontSize: '11px', color: '#ec4899', fontWeight: '800' }}>
-                                        {t('support.area_default_warning') || '상단 메뉴로 에어리어 조건 입력'}
-                                    </span>
-                                )}
                             </span>
+                            {untouchedElements.length > 0 && <div className="ebc-missing-inputs" role="status" aria-label={t('support.missing_inputs')}>
+                                {untouchedElements.map(label => <span key={label}>{label}</span>)}<span>{t('support.missing_inputs')}</span>
+                            </div>}
                         </div>
 
                         <div className="ebc-deck-grid">
@@ -1616,7 +1653,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
                                                 disabled={!areaSnapshotExists}
                                                 onClick={() => {
                                                     const snap = readJsonStorage(`ebc_area_snapshot_${activeAreaPreset}`, null, isPlainObject);
-                                                    if (snap) setAreaSettings(mergeAreaSettings(snap));
+                                                    if (snap) editAreaSettings(mergeAreaSettings(snap));
                                                 }}
                                             >
                                                 {t('support.snapshot_load') || '불러오기'}
@@ -1659,7 +1696,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
                                             disabled={!areaSnapshotExists}
                                             onClick={() => {
                                                 const snap = readJsonStorage(`ebc_area_snapshot_${activeAreaPreset}`, null, isPlainObject);
-                                                if (snap) setAreaSettings(mergeAreaSettings(snap));
+                                                if (snap) editAreaSettings(mergeAreaSettings(snap));
                                             }}
                                         >
                                             {t('support.snapshot_load') || '불러오기'}
@@ -1701,7 +1738,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
                                                 <input
                                                     type="number"
                                                     min="0"
-                                                    max="40"
+                                                    max="70"
                                                     step="1"
                                                     value={areaSettings.gates?.[unit.key] ?? ''}
                                                     onChange={(e) => updateAreaGate(unit.key, e.target.value)}
@@ -1713,6 +1750,15 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
                                         </label>
                                     ))}
                                 </div>
+                            </section>
+
+                            <section className="ebc-area-game-section">
+                                <div className="ebc-area-game-title"><span>{t('support.multi_unit_effect')}</span></div>
+                                <label className="ebc-area-pill-input" style={{ maxWidth: 180 }}>
+                                    <input type="number" min="0" max="20" step="0.1" value={areaSettings.multiUnit ?? 0}
+                                        aria-label={t('support.multi_unit_effect')} onChange={event => updateMixedArea(event.target.value)} onFocus={event => event.target.select()} />
+                                    <b>%</b>
+                                </label>
                             </section>
 
                             <section className="ebc-area-game-section">
@@ -1795,7 +1841,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
                                                                 <input
                                                                     type="number"
                                                                     min="0"
-                                                                    max="40"
+                                                                    max={40 + (Number(areaSettings.multiUnit) || 0)}
                                                                     step="0.1"
                                                                     value={charSettings.area ?? ''}
                                                                     onChange={(e) => updateCharacterArea(character.id, 'area', e.target.value)}
@@ -1898,10 +1944,11 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
                                                 <input
                                                     type="number"
                                                     min="0"
-                                                    max="3"
+                                                    max="70"
                                                     step="1"
                                                     value={batchAreaSettings.gate ?? ''}
-                                                    onChange={(e) => setBatchAreaSettings(p => ({ ...p, gate: clampNumber(e.target.value, 0, 3) }))}
+                                                    aria-label={t('support.gate')}
+                                                    onChange={(e) => setBatchAreaSettings(p => ({ ...p, gate: normalizeLevelInput(e.target.value, 70) }))}
                                                 />
                                                 <b>LV</b>
                                             </label>
@@ -1978,10 +2025,10 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
                                                             <input
                                                                 type="number"
                                                                 min="0"
-                                                                max="40"
+                                                                max={40 + (Number(areaSettings.multiUnit) || 0)}
                                                                 step="0.1"
                                                                 value={batchAreaSettings.characterArea ?? ''}
-                                                                onChange={(e) => setBatchAreaSettings(p => ({ ...p, characterArea: normalizeBonusInput(e.target.value, 40) }))}
+                                                                onChange={(e) => setBatchAreaSettings(p => ({ ...p, characterArea: normalizeBonusInput(e.target.value, 40 + (Number(areaSettings.multiUnit) || 0)) }))}
                                                             />
                                                             <b>%</b>
                                                         </div>
@@ -2109,7 +2156,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
                                     try {
                                         const parsed = JSON.parse(loadJsonText);
                                         if (parsed && parsed.characters) {
-                                            setAreaSettings(parsed);
+                                            editAreaSettings(mergeAreaSettings(parsed));
                                             alert('불러왔습니다.');
                                             setIsLoadModalOpen(false);
                                         } else {
@@ -2196,6 +2243,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
                     writeStorageItem('ebc_last_char_id', String(id));
                 }}
                 cards={cards}
+                ownedCardIds={ownedCardIds}
                 cardsLoading={cardsLoading}
                 cardsError={cardsError}
                 unitMemberIds={[]}
@@ -2206,6 +2254,9 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill }) =>
             />
 
 
+            {recommendationRequest && <Suspense fallback={<p role="status">{t('support.recommend_loading')}</p>}><EventDeckRecommendationModal request={recommendationRequest} onClose={() => setRecommendationRequest(null)} onApply={applyRecommendedDeck}
+                missingInputs={untouchedElements} onSupportBonusChange={setSupportBonus}
+                onAreaChange={(area, rankChanged) => { setAreaSettings(area); storeSimulatorAreaEdits(area); if (rankChanged) markSimulatorRanksEntered(activeAreaPreset); }} /></Suspense>}
             <style>{`
                 .ebc-backdrop {
                     position: fixed;

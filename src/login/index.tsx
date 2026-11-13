@@ -24,6 +24,7 @@ import useModalAccessibility from './useModalAccessibility';
 import GoogleSignInButton from './GoogleSignInButton';
 import googleLogo from './google-logo.png';
 import './login.css';
+import { STATE_ENCODING } from './stateCodec.js';
 
 export type AuthUser = {
   id: string;
@@ -172,6 +173,7 @@ type LoginText = {
   deleteAccountAction: string;
   deleteAccountTitle: string;
   deleteAccountDescription: string;
+  deleteAccountGoogleDescription: string;
   deleteAccountConfirm: string;
   termsAgreement: string;
   termsLink: string;
@@ -285,6 +287,7 @@ const LOGIN_TEXT: Record<LoginLocale, LoginText> = {
     deleteAccountAction: '회원 탈퇴',
     deleteAccountTitle: '계정 삭제',
     deleteAccountDescription: '계정을 삭제하려면 비밀번호를 입력해 주세요. 이 작업은 되돌릴 수 없습니다.',
+    deleteAccountGoogleDescription: 'Google로 로그인한 이 계정과 저장 데이터를 삭제합니다. 이 작업은 되돌릴 수 없습니다.',
     deleteAccountConfirm: '정말 삭제하시겠습니까?',
     googleConsent: 'Google로 계속하면 이용약관 및 개인정보처리방침에 동의하며, 처음 이용하는 경우 자동 가입됩니다.',
     googleLinkButton: 'Google 계정 연결',
@@ -379,6 +382,7 @@ const LOGIN_TEXT: Record<LoginLocale, LoginText> = {
     deleteAccountAction: '退会する',
     deleteAccountTitle: 'アカウント削除',
     deleteAccountDescription: 'アカウントを削除するにはパスワードを入力してください。この操作は取り消せません。',
+    deleteAccountGoogleDescription: 'Googleでログインしたこのアカウントと保存データを削除します。この操作は取り消せません。',
     deleteAccountConfirm: '本当に削除しますか？',
     googleConsent: 'Googleで続行すると利用規約とプライバシーポリシーに同意し、初回は自動登録されます。',
     googleLinkButton: 'Googleアカウントを連携',
@@ -473,6 +477,7 @@ const LOGIN_TEXT: Record<LoginLocale, LoginText> = {
     deleteAccountAction: 'Delete account',
     deleteAccountTitle: 'Delete account',
     deleteAccountDescription: 'Enter your password to delete your account. This action cannot be undone.',
+    deleteAccountGoogleDescription: 'This deletes the account you signed in to with Google and its saved data. This action cannot be undone.',
     deleteAccountConfirm: 'Are you sure you want to delete?',
     googleConsent: 'Continuing with Google accepts the Terms and Privacy Policy and creates an account on your first sign-in.',
     googleLinkButton: 'Link Google account',
@@ -571,6 +576,9 @@ function createStorageClient(
   const baseUrl = storageBaseUrl.replace(/\/$/, '');
   let cachedToken: { accessToken: string; userId: string; refreshAt: number } | null = null;
   let tokenRequest: { userId: string; promise: Promise<string> } | null = null;
+  let serverSupportsEncoding = false;
+  const canUseEncoding = () => typeof Worker === 'function'
+    && typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
   const adapters = new Map<string, LocalStateAdapter<any>>();
   const restoreKey = (userId: string) => `${cacheKey}:google-restore:${userId}`;
   const backupKey = (userId: string) => `${cacheKey}:google-backup:${userId}`;
@@ -653,7 +661,9 @@ function createStorageClient(
     if (init?.body !== undefined && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
     }
-    const response = await fetch(`${baseUrl}${path}`, { ...init, headers });
+    const wirePath = canUseEncoding()
+      ? `${path}${path.includes('?') ? '&' : '?'}stateEncoding=${STATE_ENCODING}` : path;
+    const response = await fetch(`${baseUrl}${wirePath}`, { ...init, headers });
     if (response.status === 401 && retry) {
       cachedToken = null;
       return request<T>(path, userId, init, false);
@@ -661,6 +671,11 @@ function createStorageClient(
     const body = response.status === 204
       ? null
       : await response.json().catch(() => ({}));
+    if (body?.stateEncoding === STATE_ENCODING) serverSupportsEncoding = true;
+    if (body?.state?.dataEncoding !== undefined) {
+      const { unpackRemoteState } = await import('./stateCodecClient.js');
+      body.state = await unpackRemoteState(body.state);
+    }
     if (!response.ok) {
       throw Object.assign(new Error(body?.message || text.storageSyncError), {
         status: response.status,
@@ -722,17 +737,34 @@ function createStorageClient(
       userId: string,
       options: { expectedRevision?: number } = {},
     ) => {
+      // Do not send compressed data until this endpoint advertises support.
+      // An older backend can safely serve a new frontend during deployment.
+      // Hidden-page flushes must not wait for a Worker/chunk to start up.
+      const body = serverSupportsEncoding && canUseEncoding()
+        && (typeof document === 'undefined' || document.visibilityState !== 'hidden')
+        ? await (await import('./stateCodecClient.js')).prepareStateRequest(data, options.expectedRevision)
+        : JSON.stringify({ data, expectedRevision: options.expectedRevision });
       const result = await request<{ state: RemoteUserState<T> }>(
         `/v1/states/${encodeURIComponent(namespace)}`,
         userId,
         {
           method: 'PUT',
-          body: JSON.stringify({ data, expectedRevision: options.expectedRevision }),
+          body,
         },
       );
       return result.state;
     },
   };
+}
+
+function isSameAuthUser(a: AuthUser | null, b: AuthUser | null) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
 }
 
 function createSessionCache(key: string, ttlMs: number) {
@@ -798,7 +830,13 @@ export function LoginProvider({
     text,
   }), [resolvedLocale, showInviteCode, text]);
   const initialCacheRef = useRef(cache.read());
-  const [user, setUser] = useState<AuthUser | null>(initialCacheRef.current?.user || null);
+  const [user, setUserState] = useState<AuthUser | null>(initialCacheRef.current?.user || null);
+  // Session refreshes and cross-tab cache events return a fresh object for the
+  // same account. Keep the previous identity so account-state hooks do not
+  // re-run their bootstrap (one extra GET per namespace) on every page load.
+  const setUser = useCallback((nextUser: AuthUser | null) => {
+    setUserState((previous) => (isSameAuthUser(previous, nextUser) ? previous : nextUser));
+  }, []);
   const [loading, setLoading] = useState(Boolean(initialCacheRef.current));
 
   const commitUser = useCallback((nextUser: AuthUser | null) => {
@@ -1049,7 +1087,8 @@ type UseAccountStateOptions<T> = {
   isEmpty: (value: T) => boolean;
   hasLocalOnly: (local: T, remote: T, dirty: boolean) => boolean;
   isConflict?: (local: T, remote: T, dirty: boolean) => boolean;
-  merge: (local: T, remote: T) => T;
+  merge: (local: T, remote: T, context?: { remoteUpdatedAt: string }) => T;
+  mergeBeforeSync?: boolean;
   enabled?: boolean;
   saveDelayMs?: number;
   retryDelayMs?: number;
@@ -1094,6 +1133,7 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
   const [value, setValueState] = useState<T>(() => normalizeInitial(options.storage.read()));
   const valueRef = useRef(value);
   const changeVersionRef = useRef(0);
+  const externalSaveVersionRef = useRef(0);
   const uploadChainRef = useRef<Promise<void>>(Promise.resolve());
   const pendingUploadsRef = useRef<Map<string, Promise<void>>>(new Map());
   const saveTimerRef = useRef<number | undefined>(undefined);
@@ -1145,6 +1185,21 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
     setSyncEpoch((epoch) => epoch + 1);
   }, [serialize]);
 
+  // A separate importer has already persisted the reviewed fields. Adopt its
+  // local snapshot. An optional saved baseline keeps unrelated pending edits dirty.
+  const acceptExternalSave = useCallback((next: T, savedValue: T = next) => {
+    if (saveTimerRef.current !== undefined) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = undefined;
+    changeVersionRef.current += 1;
+    externalSaveVersionRef.current += 1;
+    const normalized = normalize(next);
+    valueRef.current = normalized;
+    setValueState(normalized);
+    setConflict(null);
+    finishBootstrap(savedValue);
+    if (!user) setStatus('local-only');
+  }, [finishBootstrap, normalize, user]);
+
   const upload = useCallback(async (next: T) => {
     if (!user) return;
     const normalized = normalize(next);
@@ -1156,10 +1211,11 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
       return;
     }
     const savingVersion = changeVersionRef.current;
+    const externalVersion = externalSaveVersionRef.current;
     setStatus('saving');
 
     const operation = uploadChainRef.current.catch(() => undefined).then(async () => {
-      if (activeUserIdRef.current !== user.id) return;
+      if (activeUserIdRef.current !== user.id || externalSaveVersionRef.current !== externalVersion) return;
       const payload = {
         __wrapped: true,
         instanceId: getLoginInstanceId(),
@@ -1168,7 +1224,7 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
       };
 
       await storageClient.putState(optionsRef.current.namespace, payload as unknown as T, user.id);
-      if (activeUserIdRef.current !== user.id) return;
+      if (activeUserIdRef.current !== user.id || externalSaveVersionRef.current !== externalVersion) return;
       lastSyncedRef.current = serialized;
       if (savingVersion === changeVersionRef.current) removeStorageItem(dirtyKey);
       finishBootstrap(normalized);
@@ -1198,9 +1254,10 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
     setStatus('loading');
     const bootstrap = async () => {
       lastRemoteAttemptAtRef.current = Date.now();
+      const externalVersion = externalSaveVersionRef.current;
       try {
         const remoteState = await storageClient.getState<unknown>(current.namespace, user.id);
-        if (cancelled) return;
+        if (cancelled || externalSaveVersionRef.current !== externalVersion) return;
         if (storageClient.needsLinkedAccountRestore(current.namespace, user.id)) {
           const data: any = remoteState?.data;
           const payload = data?.__wrapped ? data.payload : data;
@@ -1236,6 +1293,21 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
         const localSerialized = serialize(local);
         const remoteSerialized = serialize(remote);
         const dirty = readStorageItem(dirtyKey) === '1';
+
+        if (current.mergeBeforeSync) {
+          const merged = normalize(current.merge(local, remote, { remoteUpdatedAt: remoteState.updatedAt }));
+          const mergedSerialized = serialize(merged);
+          if (mergedSerialized === remoteSerialized) {
+            writeLocal(remote, false);
+            removeStorageItem(dirtyKey);
+            finishBootstrap(remote);
+          } else {
+            writeLocal(merged, true);
+            await upload(merged);
+          }
+          if (mergedSerialized !== localSerialized) current.onExternalStateApplied?.('merge');
+          return;
+        }
 
         if (current.isEmpty(remote)) {
           await upload(local);
@@ -1278,7 +1350,7 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
           }
         }
       } catch (error) {
-        if (cancelled) return;
+        if (cancelled || externalSaveVersionRef.current !== externalVersion) return;
         console.warn(`${current.logLabel || current.namespace} 계정 동기화 실패:`, error);
         setStatus('error');
         if (!isRetryableSyncError(error)) return;
@@ -1493,7 +1565,7 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
 
   useEffect(() => () => window.clearTimeout(conflictRetryTimerRef.current), []);
 
-  return { value, setValue, conflict, resolveConflict, status };
+  return { value, setValue, acceptExternalSave, conflict, resolveConflict, status };
 }
 
 type AuthMode = 'login' | 'register' | 'recover' | 'change';
@@ -1856,6 +1928,8 @@ export function ProfileModal({
   useEffect(() => { setEmail(user?.email || ''); setCurrentPassword(''); }, [user?.id, user?.email]);
   const profileDialogRef = useModalAccessibility({ isOpen: Boolean(user), onClose });
   if (!user) return null;
+  // Google-only accounts have no password; the server accepts their Google-verified session instead.
+  const passwordless = user.hasPassword === false;
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setError('');
@@ -1863,7 +1937,7 @@ export function ProfileModal({
     setSubmitting(true);
     try {
       if (isDeleting) {
-        await deleteAccount(deletePassword);
+        await deleteAccount(passwordless ? '' : deletePassword);
         onClose();
         return;
       }
@@ -1888,15 +1962,15 @@ export function ProfileModal({
       <section ref={profileDialogRef} className="login-modal login-profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title" tabIndex={-1} onMouseDown={(event) => event.stopPropagation()}>
         <button className="login-floating-close is-sticky" type="button" onClick={onClose} aria-label={text.close}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg></button>
         <h2 id="profile-modal-title">{isDeleting ? text.deleteAccountTitle : text.profileTitle}</h2>
-        <p className="login-modal-description">{isDeleting ? text.deleteAccountDescription : (user.googleCreated && user.hasPassword === false ? text.googleSetupHint : showInviteCode ? text.profileDescriptionWithInvite : text.profileDescriptionEmailOnly)}</p>
+        <p className="login-modal-description">{isDeleting ? (passwordless ? text.deleteAccountGoogleDescription : text.deleteAccountDescription) : (user.googleCreated && user.hasPassword === false ? text.googleSetupHint : showInviteCode ? text.profileDescriptionWithInvite : text.profileDescriptionEmailOnly)}</p>
         {!isDeleting && <GoogleAccountSettings key={user.id} />}
         <form className="login-form" onSubmit={handleSubmit}>
           {isDeleting ? (
             <>
-              <label>
+              {!passwordless && <label>
                 <span>{text.passwordLabel}</span>
                 <input id="profile-delete-password" name="password" type="password" value={deletePassword} onChange={(event) => setDeletePassword(event.target.value)} autoComplete="current-password" minLength={1} maxLength={128} required placeholder={text.passwordPlaceholder} />
-              </label>
+              </label>}
               {error && <p className="login-message error" role="alert">{error}</p>}
               <button className="login-submit danger" type="submit" disabled={submitting}>{submitting ? text.processing : text.deleteAccountConfirm}</button>
               <button className="login-text-button" type="button" disabled={submitting} onClick={() => { setIsDeleting(false); setError(''); }}>{text.close}</button>
@@ -1925,7 +1999,7 @@ export function ProfileModal({
               {error && <p className="login-message error" role="alert">{error}</p>}
               {notice && <p className="login-message notice" role="status">{notice}</p>}
               <button className="login-submit" type="submit" disabled={submitting}>{submitting ? text.saving : text.saveAction}</button>
-              <button className="login-text-button danger" type="button" disabled={submitting || user.hasPassword === false} onClick={() => { setIsDeleting(true); setError(''); setNotice(''); }}>{text.deleteAccountAction}</button>
+              <button className="login-text-button danger" type="button" disabled={submitting} onClick={() => { setIsDeleting(true); setError(''); setNotice(''); }}>{text.deleteAccountAction}</button>
             </>
           )}
         </form>
@@ -1937,9 +2011,11 @@ export function ProfileModal({
 export function AccountPanel({
   onLogout,
   autoSavePreference,
+  beforeActions,
 }: {
   onLogout?: () => void;
   autoSavePreference?: AutoSavePreferenceControl;
+  beforeActions?: ReactNode;
 } = {}) {
   const { user, loading, logout } = useAuth();
   const { text } = useLoginUiOptions();
@@ -1958,30 +2034,36 @@ export function AccountPanel({
         <div className="login-account-muted">{text.loading}</div>
       ) : user ? (
         <>
-          <div className="login-profile">
-            <span className="login-avatar">{user.username.slice(0, 1).toUpperCase()}</span>
-            <span><strong>{user.username}</strong>{user.email && <small>{user.email}</small>}</span>
+          <div className="login-account-identity">
+            <div className="login-profile">
+              <span className="login-avatar">{user.username.slice(0, 1).toUpperCase()}</span>
+              <span><strong>{user.username}</strong>{user.email && <small>{user.email}</small>}</span>
+            </div>
+            {autoSavePreference && (
+              <label className="login-checkbox-field" style={{ margin: '20px 0 16px 0', width: '100%', justifyContent: 'flex-start', gap: '8px' }}>
+                <input
+                  type="checkbox"
+                  checked={autoSavePreference.enabled}
+                  disabled={autoSavePreference.disabled}
+                  onChange={(event) => autoSavePreference.onChange(event.target.checked)}
+                />
+                <span>
+                  <strong>{text.autoSaveLabel}</strong>
+                </span>
+              </label>
+            )}
           </div>
-          {autoSavePreference && (
-            <label className="login-checkbox-field" style={{ margin: '20px 0 16px 0', width: '100%', justifyContent: 'flex-start', gap: '8px' }}>
-              <input
-                type="checkbox"
-                checked={autoSavePreference.enabled}
-                disabled={autoSavePreference.disabled}
-                onChange={(event) => autoSavePreference.onChange(event.target.checked)}
-              />
-              <span>
-                <strong>{text.autoSaveLabel}</strong>
-              </span>
-            </label>
-          )}
-          <button type="button" className="login-account-action" onClick={() => setProfileOpen(true)}>{text.editProfile}</button>
-          <button type="button" className="login-account-action danger" onClick={handleLogout}>{text.logout}</button>
+          {beforeActions}
+          <div className="login-account-actions">
+            <button type="button" className="login-account-action" onClick={() => setProfileOpen(true)}>{text.editProfile}</button>
+            <button type="button" className="login-account-action danger" onClick={handleLogout}>{text.logout}</button>
+          </div>
         </>
       ) : (
         <>
           <p className="login-account-copy">{text.accountCopy}</p>
           <button type="button" className="login-account-button" onClick={() => setAuthOpen(true)}>{text.authButton}</button>
+          {beforeActions}
         </>
       )}
       {(authOpen || Boolean(user?.mustChangePassword)) && (

@@ -9,12 +9,15 @@ import { getEventLiveSource } from '../utils/eventLiveEstimate';
 import { numberOrDefault } from '../utils/numbers';
 import CustomSelectDropdown from './common/CustomSelectDropdown';
 import { useTranslation } from '../contexts/LanguageContext';
+import { useServer } from '../contexts/ServerContext';
+import { KOREAN_RANKING_RANKS } from '../config/servers';
+import { fetchKoreanRankingResponses } from '../utils/koreanRanking';
 import { getMusicMetas, getSongOptionsSync } from '../utils/dataLoader';
 import { mySekaiTableData, powerColumnThresholds, scoreRowKeys } from '../data/mySekaiTableData';
 import playerLevelData from '../data/player_levels.json';
 import { characterBirthdays } from '../data/characterBirthdays';
 import { useAuth } from '../login';
-import { API_BASE_URL, ASSET_BASE_URL, SUITE_ASSET_BASE_URL, joinUrl } from '../config/env';
+import { API_BASE_URL, joinUrl } from '../config/env';
 import { AUTO_ENERGY_OPTIONS, normalizeAutoEnergy } from '../utils/autoEnergy';
 import useModalAccessibility from '../hooks/useModalAccessibility';
 import { readStorageItem, writeStorageItem } from '../utils/safeStorage';
@@ -53,8 +56,8 @@ const WORLD_LINK_CHAPTER_ALLOWED_RANKS = [
   1000, 2000, 3000, 4000, 5000, 7000, 10000
 ];
 
-const getAllowedRanksSet = (includeWorldLinkChapterRanks = false) => new Set(
-  includeWorldLinkChapterRanks ? WORLD_LINK_CHAPTER_ALLOWED_RANKS : GENERAL_ALLOWED_RANKS
+const getAllowedRanksSet = (includeWorldLinkChapterRanks = false, isKorean = false) => new Set(
+  isKorean ? KOREAN_RANKING_RANKS : includeWorldLinkChapterRanks ? WORLD_LINK_CHAPTER_ALLOWED_RANKS : GENERAL_ALLOWED_RANKS
 );
 
 const normalizeEventLengthHours = (len) => {
@@ -213,6 +216,7 @@ const formatRefreshDuration = (hours, t) => {
 const FireTab = ({ surveyData, setSurveyData }) => {
   const { user } = useAuth();
   const { t, language } = useTranslation();
+  const { server, isKorean, rankingUrl, assetBase, suiteBase, predictionUrl } = useServer();
   const score1 = surveyData.score1 || '';
   const setScore1 = (val) => setSurveyData(prev => ({ ...prev, score1: typeof val === 'function' ? val(prev.score1 || '') : val }));
   const score2 = surveyData.score2 || '';
@@ -252,7 +256,7 @@ const FireTab = ({ surveyData, setSurveyData }) => {
   );
   const isWorldBloom = Boolean(eventInfo?.event_type === 'world_bloom' || eventInfo?.eventType === 'world_bloom');
   const isWorldBloomChapterSelected = !isFinaleEvent && isWorldBloom && selectedChapter !== 'all';
-  const allowedRanksSet = getAllowedRanksSet(isWorldBloomChapterSelected);
+  const allowedRanksSet = getAllowedRanksSet(isWorldBloomChapterSelected, isKorean);
   const [chapterLiveData, setChapterLiveData] = useState([]);
   const [chapterScoreLastUpdated, setChapterScoreLastUpdated] = useState(null);
   const displayedLastUpdated = useMemo(() => {
@@ -530,7 +534,7 @@ const FireTab = ({ surveyData, setSurveyData }) => {
         // the current-score column after the source data has advanced.
         const currentScoreCacheBucket = Math.floor(Date.now() / 60000);
         const latestRankingUrl = `${joinUrl(API_BASE_URL, 'api/latest_ranking')}?v=${currentScoreCacheBucket}`;
-        const [mainResponse, assetResponse] = await Promise.all([
+        const [mainResponse, assetResponse] = isKorean ? await fetchKoreanRankingResponses(signal) : await Promise.all([
           fetch(joinUrl(API_BASE_URL, 'api/ranking'), { cache: 'no-store', signal }),
           fetch(latestRankingUrl, { signal })
             .catch((error) => {
@@ -676,7 +680,7 @@ const FireTab = ({ surveyData, setSurveyData }) => {
         const latestEventForRanks = assetEventId >= mainEventId
           ? (assetJson?.latest_event || mainData.latest_event)
           : mainData.latest_event;
-        const eventAllowedRanksSet = getAllowedRanksSet(false);
+        const eventAllowedRanksSet = getAllowedRanksSet(false, isKorean);
         finalData = finalData.filter(item => eventAllowedRanksSet.has(item.rank));
         mergedEventInfo = applyLatestEventToEventInfo(mergedEventInfo, latestEventForRanks);
 
@@ -689,11 +693,11 @@ const FireTab = ({ surveyData, setSurveyData }) => {
           try {
             setChaptersData([]);
             const [wlResponse, wbResponse] = await Promise.all([
-              fetch(joinUrl(API_BASE_URL, 'api/wlranking'), { cache: 'no-store', signal }).catch((error) => {
+              fetch(isKorean ? predictionUrl : joinUrl(API_BASE_URL, 'api/wlranking'), { cache: 'no-store', signal }).catch((error) => {
                 if (signal.aborted) throw error;
                 return null;
               }),
-              fetch(joinUrl(SUITE_ASSET_BASE_URL, 'worldBlooms.json'), { signal }).catch((error) => {
+              fetch(joinUrl(suiteBase, 'worldBlooms.json'), { signal }).catch((error) => {
                 if (signal.aborted) throw error;
                 return null;
               })
@@ -840,7 +844,7 @@ const FireTab = ({ surveyData, setSurveyData }) => {
       clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, []);
+  }, [isKorean, server, suiteBase, predictionUrl]);
 
   const formatTime = (ms) => {
     if (!ms) return "-";
@@ -2466,13 +2470,12 @@ const FireTab = ({ surveyData, setSurveyData }) => {
       {/* Room Search Dropdown (Below Result) - Minimal Margin */}
       <div className={`w-[95%] sm:w-[90%] max-w-[340px] mx-auto flex justify-between mt-0.5 items-center gap-2`} ref={dropdownRef}>
         <div className="flex gap-1 sm:gap-1.5">
-          {(language === 'ko' || user?.canAccessModeling) && (
-            <>
+          {(language === 'ko' || user?.canAccessModeling) && <>
               {/* Ranking Board Button */}
-              {user && user.canAccessModeling ? (
+              {!isKorean ? (
                 <div className="flex flex-col gap-1">
                   <button
-                    onClick={() => window.open('https://run.rilaksekai.com/', '_blank', 'noopener,noreferrer')}
+                    onClick={() => window.open(rankingUrl, '_blank', 'noopener,noreferrer')}
                     className={`bg-white hover:bg-pink-50 text-pink-500 hover:text-pink-600 border border-pink-100 hover:border-pink-200 px-1.5 sm:px-2 py-1 rounded-lg shadow-sm transition-colors flex items-center justify-center gap-1 sm:gap-1.5 h-[22px] ${language === 'ko' ? 'w-[84px] shrink-0' : ''}`}
                     title={t('fire.ranking_board')}
                   >
@@ -2498,7 +2501,7 @@ const FireTab = ({ surveyData, setSurveyData }) => {
                 </div>
               ) : (
                 <button
-                  onClick={() => window.open('https://run.rilaksekai.com/', '_blank', 'noopener,noreferrer')}
+                  onClick={() => window.open(rankingUrl, '_blank', 'noopener,noreferrer')}
                   className={`bg-white hover:bg-pink-50 text-pink-500 hover:text-pink-600 border border-pink-100 hover:border-pink-200 px-1.5 sm:px-2 py-1.5 rounded-lg shadow-sm transition-colors flex items-center justify-center gap-1 sm:gap-1.5 h-full ${language === 'ko' ? 'w-[72px] shrink-0' : ''}`}
                   title={t('fire.ranking_board')}
                 >
@@ -2510,8 +2513,7 @@ const FireTab = ({ surveyData, setSurveyData }) => {
                   <span className={`${language === 'ko' ? 'whitespace-nowrap' : 'whitespace-pre-line'} text-center text-[10px] font-bold leading-[10px]`}>{t('fire.ranking_board')}</span>
                 </button>
               )}
-            </>
-          )}
+          </>}
           
               <div className="flex flex-col gap-1">
                 <div className="relative">
@@ -3132,7 +3134,7 @@ const FireTab = ({ surveyData, setSurveyData }) => {
                   {/* Event Name (Center) - Replaced with Banner */}
                   <div className="flex-1 text-center px-0.5 sm:px-1 min-w-0 flex justify-center z-10 -my-3 relative">
                     <img
-                      src={joinUrl(ASSET_BASE_URL, `event_story/${eventInfo.asname}/screen_image/banner_event_story.webp`)}
+                      src={joinUrl(assetBase, `event_story/${eventInfo.asname}/screen_image/banner_event_story.webp`)}
                       alt={eventInfo.name}
                       className="h-[80px] w-auto max-w-[140%] sm:max-w-lg shadow-lg object-cover transform scale-105"
                       style={{
@@ -3493,15 +3495,12 @@ const FireTab = ({ surveyData, setSurveyData }) => {
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {/* Top 50 Toggle Row */}
-                  <tr
-                    onClick={() => setShowTop50(!showTop50)}
-                    className="bg-indigo-50/50 hover:bg-indigo-100/50 cursor-pointer transition-colors"
-                  >
-                    <td colSpan="3" className="px-3 py-2 text-center text-xs font-bold text-indigo-600 transition-all duration-300">
-                      <div className="flex items-center justify-center gap-1">
-                        <span className={`transform transition-transform duration-300 ${showTop50 ? 'rotate-180' : 'rotate-0'}`}>▼</span>
-                        {showTop50 ? t('fire.hide_top_50') : t('fire.show_top_50')}
-                      </div>
+                  <tr className="bg-indigo-50/50 hover:bg-indigo-100/50 transition-colors">
+                    <td colSpan="3" className="p-0 text-center text-xs font-bold text-indigo-600">
+                      <button type="button" onClick={() => setShowTop50(!showTop50)} aria-expanded={showTop50} aria-controls="fire-top-ranking-rows" className="flex w-full items-center justify-center gap-1 px-3 py-2">
+                        <span aria-hidden="true" className={`transform transition-transform duration-300 ${showTop50 ? 'rotate-180' : 'rotate-0'}`}>▼</span>
+                        {showTop50 ? t(isKorean ? 'fire.hide_top_10' : 'fire.hide_top_50') : t(isKorean ? 'fire.show_top_10' : 'fire.show_top_50')}
+                      </button>
                     </td>
                   </tr>
 
@@ -3509,6 +3508,8 @@ const FireTab = ({ surveyData, setSurveyData }) => {
                   <tr>
                     <td colSpan="3" className="p-0 border-0">
                       <div
+                        id="fire-top-ranking-rows"
+                        aria-hidden={!showTop50}
                         className={`overflow-hidden transition-all duration-300 ease-in-out ${showTop50 ? 'max-h-[3000px] opacity-100' : 'max-h-0 opacity-0'
                           }`}
                       >
@@ -3519,7 +3520,7 @@ const FireTab = ({ surveyData, setSurveyData }) => {
                             <col className="w-[26%]" />
                           </colgroup>
                           <tbody className="divide-y divide-gray-100">
-                            {activePredictionData.filter(r => r.rank <= 50).map((row, index) => {
+                            {activePredictionData.filter(r => isKorean ? r.rank < 10 : r.rank <= 50).map((row, index) => {
                               const displayedPrediction = getDisplayedPrediction(row);
                               const hasDisplayedPrediction = !hideCompletedPredictions && displayedPrediction.score > 0;
                               return (
@@ -3601,7 +3602,7 @@ const FireTab = ({ surveyData, setSurveyData }) => {
                   </tr>
 
                   {/* Rest of Rows */}
-                  {activePredictionData.filter(r => r.rank > 50).map((row, index) => {
+                  {activePredictionData.filter(r => isKorean ? r.rank >= 10 : r.rank > 50).map((row, index) => {
                     const displayedPrediction = getDisplayedPrediction(row);
                     const hasDisplayedPrediction = !hideCompletedPredictions && displayedPrediction.score > 0;
                     return (

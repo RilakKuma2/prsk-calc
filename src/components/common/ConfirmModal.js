@@ -1,4 +1,5 @@
 import React, { useRef } from 'react';
+import { createPortal } from 'react-dom';
 import useModalAccessibility from '../../hooks/useModalAccessibility';
 
 const ConfirmModal = ({
@@ -9,7 +10,8 @@ const ConfirmModal = ({
     onCancel,
     confirmText = '확인',
     cancelText = '취소',
-    confirmColor = 'red' // red, blue, etc.
+    confirmColor = 'red', // red, blue, etc.
+    overlayClassName = ''
 }) => {
     const cancelButtonRef = useRef(null);
     const dialogRef = useModalAccessibility({
@@ -24,8 +26,8 @@ const ConfirmModal = ({
         ? "bg-red-500 hover:bg-red-600 text-white"
         : "bg-blue-500 hover:bg-blue-600 text-white";
 
-    return (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in" onClick={onCancel}>
+    return createPortal(
+        <div className={`fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in ${overlayClassName}`} onClick={onCancel}>
             <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby="confirm-modal-title" aria-describedby="confirm-modal-message" tabIndex={-1} className="bg-white rounded-xl shadow-2xl w-full max-w-sm max-h-[calc(100vh-2rem)] supports-[height:100dvh]:max-h-[calc(100dvh-2rem)] overflow-y-auto animate-scale-in" onClick={e => e.stopPropagation()}>
                 <div className="p-4 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
                     <h3 id="confirm-modal-title" className="font-bold text-gray-800 text-lg">{title}</h3>
@@ -59,7 +61,7 @@ const ConfirmModal = ({
                     </button>
                 </div>
             </div>
-        </div>
+        </div>,document.body
     );
 };
 

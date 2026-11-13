@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as Plot from "@observablehq/plot";
 import { API_BASE_URL, joinUrl } from '../config/env';
 import useModalAccessibility from '../hooks/useModalAccessibility';
+import { useServer } from '../contexts/ServerContext';
+import { KOREAN_RANKING_RANKS } from '../config/servers';
+import { fetchKoreanGraphData } from '../utils/koreanRanking';
 
 
 // Standard ranks supported by the data source
@@ -12,7 +15,24 @@ const SUPPORTED_RANKS = [
     4000, 5000, 10000
 ];
 
+const getAdjacentRanks = (targetRank, isKorean = false) => {
+    const numericRank = parseInt(targetRank);
+    const ranks = isKorean ? KOREAN_RANKING_RANKS : SUPPORTED_RANKS;
+    if (!ranks.includes(numericRank)) return [numericRank];
+
+    const idx = ranks.indexOf(numericRank);
+    const result = [];
+
+    if (idx > 0) result.push(ranks[idx - 1]);
+    result.push(numericRank);
+    if (idx < ranks.length - 1) result.push(ranks[idx + 1]);
+
+    return result;
+};
+
+
 const RankingGraphModal = ({ isOpen, onClose, rank, t, selectedChapter }) => {
+    const { isKorean } = useServer();
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const contentRef = useRef(null);
@@ -59,7 +79,7 @@ const RankingGraphModal = ({ isOpen, onClose, rank, t, selectedChapter }) => {
     useEffect(() => {
         if (window.sekarunDataLoaded && window.data && isOpen && !xDomain) {
             const { currentEvent } = window;
-            const ranksToShow = getAdjacentRanks(rank);
+            const ranksToShow = getAdjacentRanks(rank, isKorean);
             // Filter data to find full range
             const filteredData = window.data.filter(x => x.eid === currentEvent && ranksToShow.includes(x.b));
             if (filteredData.length > 0) {
@@ -67,7 +87,7 @@ const RankingGraphModal = ({ isOpen, onClose, rank, t, selectedChapter }) => {
                 setXDomain([minTfe, 0]); // Always end at 0 (End of event)
             }
         }
-    }, [isOpen, rank, xDomain]);
+    }, [isOpen, rank, xDomain, isKorean]);
 
     // Touch State
     const [touchStart, setTouchStart] = useState(null); // { dist, domain, x }
@@ -240,7 +260,7 @@ const RankingGraphModal = ({ isOpen, onClose, rank, t, selectedChapter }) => {
         const apiUrl = joinUrl(API_BASE_URL, isChapter ? 'api/wlranking' : 'api/ranking');
 
         // Fetch from custom API
-        fetch(apiUrl, { cache: 'no-store', signal: controller.signal })
+        (isKorean ? fetchKoreanGraphData(getAdjacentRanks(rank, isKorean), selectedChapter, controller.signal).then(value => ({ ok: true, json: async () => value })) : fetch(apiUrl, { cache: 'no-store', signal: controller.signal }))
             .then(res => {
                 if (!res.ok) throw new Error("Failed to fetch ranking data");
                 return res.json();
@@ -326,7 +346,7 @@ const RankingGraphModal = ({ isOpen, onClose, rank, t, selectedChapter }) => {
             });
 
         return () => controller.abort();
-    }, [isOpen, selectedChapter]);
+    }, [isOpen, selectedChapter, isKorean, rank]);
 
     // Render Graphs
     useEffect(() => {
@@ -360,7 +380,7 @@ const RankingGraphModal = ({ isOpen, onClose, rank, t, selectedChapter }) => {
         // Clear previous content
         contentRef.current.innerHTML = '';
 
-        const ranksToShow = getAdjacentRanks(rank);
+        const ranksToShow = getAdjacentRanks(rank, isKorean);
 
         // Create container for the graph
         const container = document.createElement('div');
@@ -430,22 +450,7 @@ const RankingGraphModal = ({ isOpen, onClose, rank, t, selectedChapter }) => {
         // renderPlot is recreated with this render's values. Every value it closes
         // over and that affects the output is represented below.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen, loading, error, rank, t, xDomain, isDragging, viewportSize]);
-
-    // Helper to get adjacent ranks
-    const getAdjacentRanks = (targetRank) => {
-        const numericRank = parseInt(targetRank);
-        if (!SUPPORTED_RANKS.includes(numericRank)) return [numericRank];
-
-        const idx = SUPPORTED_RANKS.indexOf(numericRank);
-        const result = [];
-
-        if (idx > 0) result.push(SUPPORTED_RANKS[idx - 1]);
-        result.push(numericRank);
-        if (idx < SUPPORTED_RANKS.length - 1) result.push(SUPPORTED_RANKS[idx + 1]);
-
-        return result;
-    };
+    }, [isOpen, loading, error, rank, t, xDomain, isDragging, viewportSize, isKorean]);
 
     // Plotting Logic
     const renderPlot = (b, domainX, width, height) => {

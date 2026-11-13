@@ -10,9 +10,12 @@ const UNITS = [
     { name: 'VIRTUAL SINGER', ids: ['21', '22', '23', '24', '25', '26'], bg: 'bg-gray-50' }
 ];
 
-const CharacterSelector = ({ selectedId, onSelect, language, iconOnly = false }) => {
+const CharacterSelector = ({ selectedId, onSelect, language, iconOnly = false, ariaLabel, emptyLabel = '', disabledIds = [] }) => {
     const [isOpen, setIsOpen] = useState(false);
+    const [menuStyle, setMenuStyle] = useState({});
     const containerRef = useRef(null);
+    const menuRef = useRef(null);
+    const disabled = new Set(disabledIds.map(Number));
 
 
     // Close on click outside & scroll & resize
@@ -23,7 +26,7 @@ const CharacterSelector = ({ selectedId, onSelect, language, iconOnly = false })
             }
         };
 
-        const handleScroll = () => setIsOpen(false);
+        const handleScroll = event => { if (!menuRef.current?.contains(event.target)) setIsOpen(false); };
         const handleResize = () => setIsOpen(false);
 
         if (isOpen) {
@@ -40,9 +43,21 @@ const CharacterSelector = ({ selectedId, onSelect, language, iconOnly = false })
     }, [isOpen]);
 
     useLayoutEffect(() => {
-        if (isOpen && containerRef.current) {
-            // No need to calculate position; we'll use CSS positioning
-        }
+        if (!isOpen || !containerRef.current) return;
+        const positionMenu = () => {
+            const rect = containerRef.current.getBoundingClientRect();
+            const width = Math.min(330, window.innerWidth - 32);
+            const below = window.innerHeight - rect.bottom - 16, above = rect.top - 16;
+            const upward = below < 280 && above > below;
+            const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) - rect.left;
+            const next = { width, left, maxHeight: Math.max(80, upward ? above : below),
+                top: upward ? 'auto' : 'calc(100% + 8px)', bottom: upward ? 'calc(100% + 8px)' : 'auto' };
+            setMenuStyle(old => Object.keys(next).every(key => old[key] === next[key]) ? old : next);
+        };
+        positionMenu();
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(positionMenu) : null;
+        observer?.observe(containerRef.current.closest('[role="dialog"]') || containerRef.current);
+        return () => observer?.disconnect();
     }, [isOpen]);
 
     const getCharData = (id) => {
@@ -60,7 +75,9 @@ const CharacterSelector = ({ selectedId, onSelect, language, iconOnly = false })
     const selectedChar = getCharData(selectedId);
 
     return (
-        <div className="inline-block text-left" ref={containerRef} style={{ position: 'relative' }}>
+        <div className="inline-block text-left" ref={containerRef} style={{ position: 'relative' }} onKeyDown={event => {
+            if (isOpen && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setIsOpen(false); }
+        }}>
             {/* Trigger Button */}
             <button
                 type="button"
@@ -69,8 +86,10 @@ const CharacterSelector = ({ selectedId, onSelect, language, iconOnly = false })
                     ? 'flex h-11 w-11 items-center justify-center rounded-lg border border-gray-300 bg-white p-1 shadow-sm transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500'
                     : 'flex items-center gap-2 pl-2 pr-3 py-1.5 bg-white border border-gray-300 rounded-lg shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all'
                 }
-                aria-label={getCharName(selectedChar)}
-                title={getCharName(selectedChar)}
+                aria-label={ariaLabel || getCharName(selectedChar) || emptyLabel}
+                aria-expanded={isOpen}
+                aria-haspopup="true"
+                title={getCharName(selectedChar) || emptyLabel}
             >
                 {selectedChar && (
                     <div className={`${iconOnly ? 'w-9 h-9' : 'w-8 h-8'} rounded-full overflow-hidden border border-gray-200 flex-shrink-0`}>
@@ -85,7 +104,7 @@ const CharacterSelector = ({ selectedId, onSelect, language, iconOnly = false })
                 {!iconOnly && (
                     <>
                         <span className="font-bold text-gray-700 text-lg">
-                            {getCharName(selectedChar)}
+                            {getCharName(selectedChar) || emptyLabel}
                         </span>
                         <svg className={`w-4 h-4 text-gray-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
@@ -97,6 +116,7 @@ const CharacterSelector = ({ selectedId, onSelect, language, iconOnly = false })
             {/* Dropdown Panel - Anchored to button */}
             {isOpen && (
                 <div
+                    ref={menuRef}
                     style={{
                         position: 'absolute',
                         top: 'calc(100% + 8px)',
@@ -106,15 +126,17 @@ const CharacterSelector = ({ selectedId, onSelect, language, iconOnly = false })
                         maxWidth: '90vw',
                         maxHeight: 'calc(100vh - 200px)',
                         overflowY: 'auto',
+                        ...menuStyle,
                     }}
                 >
                     <div
                         className="bg-white rounded-xl shadow-2xl ring-1 ring-black ring-opacity-5 overflow-hidden animate-fade-in origin-top"
                     >
                         <div className="p-3 space-y-2">
+                            {emptyLabel && <button type="button" className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-bold text-gray-600" onClick={() => { onSelect(null); setIsOpen(false); }}>{emptyLabel}</button>}
                             {UNITS.map((unit, idx) => (
                                 <div key={idx} className={`p-2 rounded-lg ${unit.bg}`}>
-                                    <div className="flex flex-wrap justify-center gap-2">
+                                    <div role="group" aria-label={unit.name} className="gap-2" style={{ display: 'grid', gridTemplateColumns: `repeat(${unit.ids.length}, minmax(0, 1fr))` }}>
                                         {unit.ids.map(id => {
                                             const charData = characterBirthdays.find(c => c.image === id);
                                             const isSelected = String(selectedId) === String(Number(id));
@@ -124,11 +146,13 @@ const CharacterSelector = ({ selectedId, onSelect, language, iconOnly = false })
                                             return (
                                                 <button
                                                     key={id}
+                                                    type="button"
+                                                    disabled={disabled.has(Number(id))}
                                                     onClick={() => {
                                                         onSelect(Number(id));
                                                         setIsOpen(false);
                                                     }}
-                                                    className={`relative group w-12 h-12 rounded-full overflow-hidden transition-all duration-200 ${isSelected ? 'ring-2 ring-indigo-500 ring-offset-2 scale-110' : 'hover:scale-110 hover:shadow-md border border-gray-200'}`}
+                                                    className={`relative group w-full max-w-12 aspect-square justify-self-center rounded-full overflow-hidden transition-all duration-200 disabled:opacity-30 disabled:cursor-not-allowed ${isSelected ? 'ring-2 ring-indigo-500 ring-offset-2 scale-110' : 'enabled:hover:scale-110 enabled:hover:shadow-md border border-gray-200'}`}
                                                     title={getCharName(charData)}
                                                 >
                                                     <img

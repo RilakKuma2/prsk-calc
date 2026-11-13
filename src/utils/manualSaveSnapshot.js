@@ -1,4 +1,5 @@
 import { isAutoAccountStorageKey } from './autoAccountStorage';
+import { meaningfulSurveyFields, mergeStorageEntries, mergeSurveyData, normalizeTabTimes, storageTabTimes, TAB_TIMES_KEY } from './tabStateMerge';
 import {
   createMysekaiStorageAdapter,
   getMysekaiSnapshotStats,
@@ -55,6 +56,7 @@ export const normalizeManualSaveSnapshot = (rawValue) => {
     data,
     entries,
     mysekai,
+    tabUpdatedAt: normalizeTabTimes(value?.tabUpdatedAt),
   };
 };
 
@@ -147,6 +149,7 @@ export const createManualSaveSnapshot = (data) => {
     schemaVersion: 2,
     data,
     entries: readManualStorageEntries(),
+    tabUpdatedAt: (() => { try { return JSON.parse(readStorageItem(TAB_TIMES_KEY) || '{}'); } catch { return {}; } })(),
     mysekai: mysekaiStorage.read(),
   });
 };
@@ -157,9 +160,11 @@ export const restoreManualSaveSnapshot = (rawSnapshot) => {
   const mysekaiStorage = createMysekaiStorageAdapter();
   const previousMysekai = mysekaiStorage.read();
   const previousMysekaiDirty = readStorageItem(MYSEKAI_DIRTY_KEY);
+  const previousTabTimes = readStorageItem(TAB_TIMES_KEY);
 
   try {
     restoreManualStorageEntries(snapshot.entries);
+    if (!writeStorageItem(TAB_TIMES_KEY, JSON.stringify(snapshot.tabUpdatedAt))) throw new Error('수정 시각을 저장하지 못했습니다.');
     if (snapshot.mysekai && typeof window !== 'undefined') {
       if (!mysekaiStorage.write(snapshot.mysekai) || !writeStorageItem(MYSEKAI_DIRTY_KEY, '1')) {
         throw new Error('로컬 저장소에 불러온 데이터를 저장하지 못했습니다.');
@@ -168,6 +173,8 @@ export const restoreManualSaveSnapshot = (rawSnapshot) => {
   } catch (error) {
     try {
       restoreManualStorageEntries(previousEntries);
+      if (previousTabTimes === null) removeStorageItem(TAB_TIMES_KEY);
+      else writeStorageItem(TAB_TIMES_KEY, previousTabTimes);
       mysekaiStorage.write(previousMysekai);
       if (previousMysekaiDirty === null) removeStorageItem(MYSEKAI_DIRTY_KEY);
       else writeStorageItem(MYSEKAI_DIRTY_KEY, previousMysekaiDirty);
@@ -179,15 +186,16 @@ export const restoreManualSaveSnapshot = (rawSnapshot) => {
   return snapshot.data;
 };
 
-export const mergeManualSaveSnapshots = (rawLocal, rawRemote) => {
+export const mergeManualSaveSnapshots = (rawLocal, rawRemote, context = {}) => {
   const local = normalizeManualSaveSnapshot(rawLocal);
   const remote = normalizeManualSaveSnapshot(rawRemote);
   return normalizeManualSaveSnapshot({
     schemaVersion: 2,
-    data: { ...remote.data, ...local.data },
+    data: mergeSurveyData(local.data, remote.data, context),
     entries: local.entries === null && remote.entries === null
       ? null
-      : { ...(remote.entries || {}), ...(local.entries || {}) },
+      : mergeStorageEntries(local.entries || {}, remote.entries || {}, local.tabUpdatedAt, remote.tabUpdatedAt, context),
+    tabUpdatedAt: storageTabTimes(local.tabUpdatedAt, remote.tabUpdatedAt, { ...remote.entries, ...local.entries }, context),
     mysekai: local.mysekai && remote.mysekai
       ? mergeMysekaiSnapshots(local.mysekai, remote.mysekai)
       : local.mysekai || remote.mysekai,
@@ -200,10 +208,10 @@ export const getManualSaveSnapshotStats = (rawSnapshot) => {
     ? getMysekaiSnapshotStats(snapshot.mysekai)
     : { total: 0 };
   return {
-    surveyFields: Object.keys(snapshot.data).length,
+    surveyFields: meaningfulSurveyFields(snapshot.data).length,
     localEntries: Object.keys(snapshot.entries || {}).length,
     mysekaiItems: mysekaiStats.total,
-    total: Object.keys(snapshot.data).length
+    total: meaningfulSurveyFields(snapshot.data).length
       + Object.keys(snapshot.entries || {}).length
       + mysekaiStats.total,
   };

@@ -15,12 +15,34 @@ provider/hook options outside this folder. Host apps provide their theme variabl
 and `/legal_ko.html`, `/legal_en.html`, `/legal_ja.html` public pages.
 Do not import app-specific components, hooks or utilities from outside this folder.
 
+Hosts can opt into `mergeBeforeSync` to reconcile every existing remote snapshot,
+including same-browser saves; `merge` receives its server `remoteUpdatedAt` as context.
+
+Importers call `acceptExternalSave(local, saved)` after saving; the optional account
+baseline preserves unrelated pending edits. Older in-flight loads cannot replace it.
+
 After changes, compare both folders with `diff -ru`, build both apps and run the
 calculator login/storage/modal tests. Preserve changes from both copies before
 replacing either folder. Local admin, forks and archived sites are not sync targets.
 
 From `sekai-statics`, run `node --test tests/sharedLoginPortability.test.js` to
 check internal dependencies and, when the sibling checkout exists, file equality.
+
+## Account-state compression
+
+Only network saves use `stateCodecClient.js` and its lazy browser Worker. Local
+adapters, polling and autosave delays stay unchanged. Gzip is used above 8 KiB
+when it saves at least 10%; one Worker processes at most four retained jobs and
+terminates after 30 seconds idle. Unsupported/blocked Workers save plain JSON.
+Hidden-page flushes also save JSON directly without waiting for Worker startup.
+
+The existing GET/PUT response advertises `stateEncoding: gzip-base64-v1`; no
+capability request is added. Until that response arrives, clients save JSON.
+Clients negotiate encoded responses with the `stateEncoding` query parameter,
+then decode before sync/conflict handling. The backend validates decompression
+against the unchanged 1.5 MiB limit and stores the original compressed payload.
+Older clients and account-backup downloads still receive plain JSON. Existing
+rows need no migration and are compressed only on a later supported save.
 
 ## Google sign-in
 

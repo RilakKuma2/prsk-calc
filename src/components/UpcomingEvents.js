@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { characterBirthdays } from '../data/characterBirthdays';
 import { useTranslation } from '../contexts/LanguageContext';
 import AnniversaryShop from './AnniversaryShop';
+import EventHeaderBanner from './EventHeaderBanner';
+import './EventHeaderBanner.css';
 
-const getUpcomingBirthdays = () => {
+export const getUpcomingBirthdays = () => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
@@ -33,7 +35,7 @@ const getUpcomingBirthdays = () => {
         .sort((a, b) => a.diffDays - b.diffDays);
 };
 
-const UpcomingEvents = ({ children, calendarAction = null }) => {
+const UpcomingEvents = ({ children = null, calendarAction = null, onCalendarOpen = null }) => {
     const { language } = useTranslation();
     const [isVisible, setIsVisible] = useState(true);
     const [events, setEvents] = useState(getUpcomingBirthdays);
@@ -58,134 +60,76 @@ const UpcomingEvents = ({ children, calendarAction = null }) => {
     const getWeekday = (date) => {
         const daysKo = ['일', '월', '화', '수', '목', '금', '토'];
         const daysJa = ['日', '月', '火', '水', '木', '金', '土'];
+        const daysEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
         const dayIdx = date.getDay();
-        return language === 'ja' ? daysJa[dayIdx] : daysKo[dayIdx];
+        return language === 'ja' ? daysJa[dayIdx] : language === 'en' ? daysEn[dayIdx] : daysKo[dayIdx];
     };
 
     const formatDate = (date) => {
         return `${date.getMonth() + 1}.${date.getDate()}(${getWeekday(date)})`;
     };
 
-    if (events.length === 0 || !isVisible) {
-        return (
-            <div className="schedule-header-title">
-                <AnniversaryShop />
-                {children}
-                {calendarAction}
-            </div>
-        );
-    }
-
-    const isMultiple = events.length > 1;
-
-    // Combined Layout for Multiple Events
     return (
-        <div className="upcoming-events-with-calendar anniv-header-layout mx-16 sm:mx-auto sm:w-full sm:max-w-md mt-2 mb-6 px-0 sm:px-4">
+        <div className="schedule-header-shell">
             <AnniversaryShop />
-            <div className="anniv-birthday-card relative overflow-visible rounded-xl shadow-lg border border-gray-100 bg-white">
 
-                {/* Global Close Button */}
-                <button
-                    type="button"
-                    aria-label={language === 'ja' ? '誕生日・あまつゆ通知を閉じる' : '생일·아마츠유 알림 닫기'}
-                    onClick={() => setIsVisible(false)}
-                    className="absolute -top-2 -right-2 bg-white rounded-full p-1 shadow-md border border-gray-100 text-gray-400 hover:text-gray-600 z-10"
-                >
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                    </svg>
-                </button>
+            {/* Event Header Banner (Banner image + Vertical Weather Beside It, Dates + D-Day, Clean Progress bar) */}
+            <EventHeaderBanner onBannerClick={onCalendarOpen} />
 
-                {/* List/Grid of Events */}
-                {/* If Multiple: Grid 2 Cols side-by-side to save vertical space */}
-                <div className={`anniv-event-list ${isMultiple ? 'grid grid-cols-2 divide-x divide-gray-100' : 'flex flex-col'}`}>
-                    {events.map((event, index) => {
+            {/* Small Amatsuyu Notification Pill Floating Below */}
+            {isVisible && events.length > 0 && (
+                <div className="calc-amatsuyu-strip">
+                    <div className="calc-amatsuyu-list">
+                        {events.map((event) => {
                             const acqEndDate = new Date(event.nextBirthday);
                             acqEndDate.setDate(event.nextBirthday.getDate() - 1);
+                            const charName = language === 'ja' ? event.nameJa : language === 'en' ? (event.nameEn || event.nameKo) : event.nameKo;
+                            const ddayText = event.diffDays === 0 ? 'D-Day' : `D-${event.diffDays}`;
+                            const amatsuyuLabel = language === 'ja' ? 'あまつゆ' : language === 'en' ? 'Amatsuyu' : '아마츠유';
+                            const birthdayLabel = language === 'ja' ? '誕生日' : language === 'en' ? 'Birthday' : '생일';
 
                             return (
-                                <div
-                                    key={event.nameKo}
-                                    className={`anniv-event-cell relative flex items-center p-2 ${!isMultiple && index !== events.length - 1 ? 'border-b border-gray-100' : ''}`}
-                                >
-                                {/* Background Gradient Strip (Per Row/Cell) */}
-                                <div
-                                    className={`absolute left-0 top-0 bottom-0 w-2 
-                      ${index === 0 ? 'rounded-tl-xl' : ''} 
-                      ${index === events.length - 1 && !isMultiple ? 'rounded-bl-xl' : ''}
-                      ${isMultiple && index === 0 ? 'rounded-bl-xl' : ''} 
-                      ${isMultiple && index === events.length - 1 ? 'rounded-tr-xl rounded-br-xl' : ''}
-                    `}
-                                    style={{ backgroundColor: event.color }}
-                                />
-                                {/* Note: Rounded corners logic is simplified, might need tweak for perfectly rounded corners on grid */}
-
-                                {/* Content */}
-                                <div className={`anniv-event-content flex items-center w-full pl-3 ${isMultiple ? 'gap-1.5' : 'gap-3'}`}>
-                                    {/* Character Image - Smaller if Multiple */}
-                                    <div className={`anniv-event-avatar relative shrink-0 ${isMultiple ? 'w-10 h-10' : 'w-12 h-12 sm:w-14 sm:h-14'}`}>
+                                <div key={event.nameKo} className="calc-amatsuyu-item">
+                                    <div className="calc-amatsuyu-avatar-wrap" style={{ borderColor: event.color }}>
                                         <img
                                             src={`/assets/characters/${event.image}.webp`}
-                                            alt={event.nameKo}
-                                            className="w-full h-full object-contain filter drop-shadow-sm"
+                                            alt={charName}
+                                            className="calc-amatsuyu-avatar"
                                         />
                                     </div>
-
-                                    {/* Info */}
-                                    <div className="flex-1 flex flex-col justify-center text-sm min-w-0">
-                                        <div className={`flex items-center justify-between ${isMultiple ? 'mb-0.5' : 'mb-1'}`}>
-                                            {/* Name - Hidden on Mobile, Visible on Desktop (Unless multiple, then logic might differ) */}
-                                            {/* If Multiple, Keep name hidden on mobile to save space, maybe small name? */}
-                                            <span className={`hidden sm:block font-bold text-gray-800 ${isMultiple ? 'text-sm' : 'text-base'}`} style={{ fontFamily: "'Noto Sans KR', sans-serif" }}>
-                                                {language === 'ja' ? event.nameJa : event.nameKo}
-                                            </span>
-
-                                            {/* D-Day Tag */}
-                                            <span className={`anniv-event-countdown ml-auto sm:ml-0 font-bold text-white rounded-full ${isMultiple ? 'text-[10px] px-1.5 py-0.5' : 'text-xs px-2 py-0.5'}`} style={{ backgroundColor: event.color }}>
-                                                {event.diffDays === 0 ? "D-Day" : `D-${event.diffDays}`}
+                                    <div className="calc-amatsuyu-info">
+                                        <div className="calc-amatsuyu-main">
+                                            <span className="calc-amatsuyu-name">{charName}</span>
+                                            <span className="calc-amatsuyu-dday" style={{ backgroundColor: event.color }}>
+                                                {ddayText}
                                             </span>
                                         </div>
-
-                                        {/* Info Grid */}
-                                        <div className="flex flex-col gap-0.5">
-                                            {/* Amatsuyu Date */}
-                                            <div className={`${isMultiple ? '' : 'flex flex-col sm:flex-row sm:justify-between sm:items-center'}`}>
-                                                <p className={`text-gray-500 leading-tight ${isMultiple ? 'text-[9px] hidden' : 'text-[10px] sm:text-xs sm:font-semibold sm:w-20'}`}>
-                                                    {language === 'ja' ? 'あまつゆ' : '아마츠유 기간'}
-                                                </p>
-                                                <div className={`anniv-event-date font-bold text-gray-800 ${isMultiple ? 'text-[10px] sm:text-xs text-right leading-tight' : 'text-xs sm:text-sm whitespace-nowrap'}`}>
-                                                    {isMultiple ? (
-                                                        <>
-                                                            <div className="sm:hidden">
-                                                                <div>{formatDate(event.acqDate)}</div>
-                                                                <div>~ {formatDate(acqEndDate)}</div>
-                                                            </div>
-                                                            <span className="hidden sm:inline">{formatDate(event.acqDate)} ~ {formatDate(acqEndDate)}</span>
-                                                        </>
-                                                    ) : (
-                                                        <span className="whitespace-nowrap">{formatDate(event.acqDate)} ~ {formatDate(acqEndDate)}</span>
-                                                    )}
-                                                </div>
-                                            </div>
-
-                                            {/* Birthday Date */}
-                                            <div className={`${isMultiple ? 'hidden sm:flex justify-end' : 'flex flex-col sm:flex-row sm:justify-between sm:items-center'}`}>
-                                                <p className={`text-gray-500 leading-tight ${isMultiple ? 'text-[9px] hidden' : 'text-[10px] sm:text-xs sm:font-semibold sm:w-20'}`}>
-                                                    {language === 'ja' ? '誕生日' : '생일'}
-                                                </p>
-                                                <p className={`anniv-event-date font-bold text-gray-800 whitespace-nowrap ${isMultiple ? 'text-[10px] sm:text-xs' : 'text-xs sm:text-sm'}`}>
-                                                    {formatDate(event.nextBirthday)}
-                                                </p>
-                                            </div>
+                                        <div className="calc-amatsuyu-dates">
+                                            <span>{amatsuyuLabel} <b>{formatDate(event.acqDate)}~{formatDate(acqEndDate)}</b></span>
+                                            <span className="calc-amatsuyu-divider">·</span>
+                                            <span>{birthdayLabel} <b>{formatDate(event.nextBirthday)}</b></span>
                                         </div>
                                     </div>
+                                    <button
+                                        type="button"
+                                        className="calc-amatsuyu-close"
+                                        onClick={() => setIsVisible(false)}
+                                        aria-label={language === 'ja' ? '誕生日・あまつゆ通知を閉じる' : '생일·아마츠유 알림 닫기'}
+                                        title={language === 'ja' ? '閉じる' : '닫기'}
+                                    >
+                                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                            <line x1="18" y1="6" x2="6" y2="18" />
+                                            <line x1="6" y1="6" x2="18" y2="18" />
+                                        </svg>
+                                    </button>
                                 </div>
-                                </div>
-
                             );
-                    })}
+                        })}
+                    </div>
                 </div>
-            </div>
+            )}
+
+            {children}
             {calendarAction}
         </div>
     );

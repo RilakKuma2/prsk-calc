@@ -1,3 +1,5 @@
+import { getServerConfig, normalizeServer } from '../../config/servers';
+
 const ASSET_BASE_URL = 'https://asset.rilaksekai.com';
 
 const TALK_INDEX_RESOURCES = {
@@ -24,11 +26,11 @@ export const getTalkDataResourcePaths = (includeDialogueExtras = false) => [
   ...(includeDialogueExtras ? Object.values(TALK_EXTRA_RESOURCES) : []),
 ];
 
-const fetchJson = async (path, signal, optional = false) => {
+const fetchJson = async (path, signal, optional = false, assetBase = ASSET_BASE_URL) => {
   let lastError;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const response = await fetch(`${ASSET_BASE_URL}/${path}`, {
+      const response = await fetch(`${assetBase}/${path}`, {
         cache: 'no-cache',
         signal,
       });
@@ -245,9 +247,12 @@ export const loadMysekaiTalkData = async ({
   language,
   includeDialogueExtras = false,
   signal,
+  server = 'jp',
 }) => {
+  const region = normalizeServer(server);
+  const assetBase = getServerConfig(region).assetBase;
   const sourceLanguage = language === 'ko' ? 'ko' : 'ja';
-  const cacheKey = `${sourceLanguage}:${includeDialogueExtras ? 'full' : 'index'}`;
+  const cacheKey = `${region}:${sourceLanguage}:${includeDialogueExtras ? 'full' : 'index'}`;
   const cached = dataCache.get(cacheKey);
   if (cached && Date.now() - cached.loadedAt < MYSEKAI_TALK_DATA_MAX_AGE_MS) {
     return cached.value;
@@ -259,11 +264,11 @@ export const loadMysekaiTalkData = async ({
       ...(includeDialogueExtras ? TALK_EXTRA_RESOURCES : {}),
     }).map(async ([key, file]) => [
       key,
-      await fetchJson(`suite/${file}`, signal),
+      await fetchJson(`suite/${file}`, signal, false, assetBase),
     ]),
   );
   const resources = Object.fromEntries(entries);
-  if (sourceLanguage === 'ko') {
+  if (sourceLanguage === 'ko' && region === 'jp') {
     const translatedFixtures = await fetchJson(
       `suite_kr/${TALK_INDEX_RESOURCES.fixtures}`,
       signal,

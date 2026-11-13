@@ -971,7 +971,7 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
               value={power}
               onChange={e => {
                 const val = parseFloat(e.target.value);
-                const newVal = val > 46 ? '46' : e.target.value;
+                const newVal = val > 55 ? '55' : e.target.value;
                 setPower(newVal);
                 // Sync to unifiedDecks.deck1 if in hideInputs mode
                 if (hideInputs) {
@@ -989,12 +989,12 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
               }}
               suffix={t('power.suffix_man')}
               placeholder="29.3"
-              max="46"
+              max="55"
               comparisonMode={isComparisonMode}
               valueB={powerB}
               onChangeB={e => {
                 const val = parseFloat(e.target.value);
-                const newVal = val > 46 ? '46' : e.target.value;
+                const newVal = val > 55 ? '55' : e.target.value;
                 setPowerB(newVal);
                 // Sync to unifiedDecks.deck2 if in hideInputs mode
                 if (hideInputs) {

@@ -1026,6 +1026,23 @@ select {
   z-index: 70;
   top: 24px;
   left: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.calc-account-sub-title {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--theme-text-muted);
+  letter-spacing: -0.3px;
+  margin-top: 20px;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  line-height: 1.15;
+  text-align: center;
 }
 
 .calc-account-toggle {
@@ -1195,6 +1212,57 @@ select {
   background: var(--theme-border);
 }
 
+.calc-account-panel {
+  display: grid;
+  gap: 8px;
+  padding: 0 4px 6px;
+}
+
+.calc-account-panel .login-account-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.calc-account-panel .login-profile {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+}
+
+.calc-account-panel .login-profile strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calc-account-panel .login-checkbox-field {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: auto !important;
+  margin: 0 !important;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.calc-account-popover .calc-account-panel .account-import-trigger {
+  margin: 0;
+}
+
+.calc-account-panel .login-account-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.calc-account-panel .login-account-action {
+  min-width: 0;
+  border: 1px solid var(--theme-border);
+  text-align: center;
+}
+
 .calc-theme-options {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) repeat(2, minmax(0, 1fr));
@@ -1244,7 +1312,15 @@ select {
     left: 16px;
   }
 
+  .calc-account-sub-title {
+    font-size: 12px;
+    margin-top: 16px;
+  }
+
   .calc-account-popover {
     width: min(320px, calc(100vw - 32px));
   }
 }
+
+.calc-server-control, .calc-server-select { width: 100%; }
+.calc-server-select { text-align: left; }

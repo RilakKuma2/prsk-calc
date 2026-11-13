@@ -4,6 +4,9 @@ import { characterBirthdays } from '../data/characterBirthdays';
 import useModalAccessibility from '../hooks/useModalAccessibility';
 import UpcomingEvents from './UpcomingEvents';
 import './ScheduleCalendarHeader.css';
+import { useServer } from '../contexts/ServerContext';
+import { getServerConfig } from '../config/servers';
+import { buildShiftedEventCalendar } from '../utils/shiftedEventCalendar';
 
 const CALENDAR_URL = 'https://asset.rilaksekai.com/data/calendar/calendar.json';
 const BIRTHDAY_MARK_URL = '/assets/card_style/rairity_birth.webp';
@@ -11,6 +14,7 @@ const BIRTHDAY_MARK_URL = '/assets/card_style/rairity_birth.webp';
 const UI_TEXT = {
   ko: {
     calendar: '일정 달력',
+    shiftedEvents: '일섭 1년 전 이벤트 기준',
     close: '닫기',
     previousMonth: '이전 달',
     nextMonth: '다음 달',
@@ -31,6 +35,7 @@ const UI_TEXT = {
   },
   ja: {
     calendar: 'スケジュール',
+    shiftedEvents: '日本版の1年前のイベントを表示',
     close: '閉じる',
     previousMonth: '前の月',
     nextMonth: '次の月',
@@ -51,6 +56,7 @@ const UI_TEXT = {
   },
   en: {
     calendar: 'Schedule',
+    shiftedEvents: 'JP events from one year ago',
     close: 'Close',
     previousMonth: 'Previous month',
     nextMonth: 'Next month',
@@ -299,6 +305,7 @@ const CloseIcon = () => (
 
 const ScheduleCalendarHeader = ({ children }) => {
   const { language } = useTranslation();
+  const { isKorean } = useServer();
   const locale = UI_TEXT[language] ? language : 'ko';
   const text = UI_TEXT[locale];
   const [entries, setEntries] = useState([]);
@@ -315,13 +322,20 @@ const ScheduleCalendarHeader = ({ children }) => {
     const controller = new AbortController();
     const load = async () => {
       try {
-        const response = await fetch(CALENDAR_URL, {
-          cache: 'no-cache',
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error(`Calendar request failed: ${response.status}`);
-        const payload = await response.json();
-        setEntries(normalizeEntries(payload));
+        const readJson = async (url) => {
+          const response = await fetch(url, { cache: 'no-cache', signal: controller.signal });
+          if (!response.ok) throw new Error(`Calendar request failed: ${response.status}`);
+          return response.json();
+        };
+        const [payload, units] = await Promise.all([
+          readJson(isKorean ? getServerConfig('jp').eventsUrl : CALENDAR_URL),
+          isKorean ? readJson(`${getServerConfig('jp').suiteBase}/gameCharacterUnits.json`).catch(error => {
+            if (controller.signal.aborted) throw error;
+            return []; // Keep the calendar, but never guess the banner character.
+          }) : [],
+        ]);
+        if (controller.signal.aborted) return;
+        setEntries(isKorean ? buildShiftedEventCalendar(payload, units) : normalizeEntries(payload));
         setLoadError(false);
       } catch (error) {
         if (error.name !== 'AbortError') {
@@ -333,7 +347,7 @@ const ScheduleCalendarHeader = ({ children }) => {
     };
     load();
     return () => controller.abort();
-  }, []);
+  }, [isKorean]);
 
   const calendarDialogRef = useModalAccessibility({
     isOpen: calendarOpen,
@@ -344,7 +358,7 @@ const ScheduleCalendarHeader = ({ children }) => {
     onClose: () => setSelectedItem(null),
   });
 
-  const displayEntries = useMemo(() => mergeBirthdayBackgrounds(entries), [entries]);
+  const displayEntries = useMemo(() => isKorean ? entries : mergeBirthdayBackgrounds(entries), [entries, isKorean]);
   const rangeEntries = useMemo(() => [
     ...displayEntries.filter((item) => {
       const start = parseDate(item.startDate);
@@ -382,16 +396,16 @@ const ScheduleCalendarHeader = ({ children }) => {
     setSelectedItem(item);
   };
 
-  const renderRangeSegment = (item, date) => {
+  const renderRangeSegment = (item, date, weekLayout = null) => {
     const start = parseDate(item.startDate);
     const end = parseDate(item.endDate) || start;
     if (!isBetween(date, start, end)) return null;
-    const continuesBefore = date.getTime() > start.getTime();
-    const continuesAfter = date.getTime() < end.getTime();
+    const continuesBefore = weekLayout ? start < weekLayout.start : date.getTime() > start.getTime();
+    const continuesAfter = weekLayout ? end > weekLayout.end : date.getTime() < end.getTime();
     const labelVisible = isSameDay(date, start) || (isSameDay(date, visibleStart) && start < visibleStart);
     const unitMeta = getUnitMeta(item);
     const bannerCharacterId = item.category === 'game_event'
-      ? item.characterIds?.[0] || item.characters?.[0]?.id
+      ? item.bannerCharacterId || (!isKorean ? item.characterIds?.[0] || item.characters?.[0]?.id : null)
       : null;
     const hasEventIconPair = Boolean(unitMeta?.logo && bannerCharacterId);
     const meta = item.isAmatsuyu
@@ -407,24 +421,27 @@ const ScheduleCalendarHeader = ({ children }) => {
       <button
         key={`${item._key}:${toDateKey(date)}`}
         type="button"
-        className={`schedule-range-segment schedule-tone-${meta.className} ${continuesBefore ? 'continues-before' : ''} ${continuesAfter ? 'continues-after' : ''}`}
-        style={style}
+        className={`schedule-range-segment schedule-tone-${meta.className} ${weekLayout ? 'schedule-kr-range' : ''} ${continuesBefore ? 'continues-before' : ''} ${continuesAfter ? 'continues-after' : ''}`}
+        style={weekLayout ? { ...style, gridColumn: `${weekLayout.first + 1} / ${weekLayout.last + 2}` } : style}
         aria-label={`${getItemTitle(item, locale)} ${formatRange(item, locale)}`}
         onClick={() => openDetails(item)}
       >
         {labelVisible && (
           <span className="schedule-range-label">
-            {!item.isAmatsuyu && unitMeta?.logo && (
-              <img className="schedule-range-unit-logo" src={unitMeta.logo} alt="" aria-hidden="true" />
-            )}
-            {!item.isAmatsuyu && bannerCharacterId && (
-              <img
-                className="schedule-range-character-stamp"
-                src={`/assets/stamps/${String(bannerCharacterId).padStart(2, '0')}.webp`}
-                alt=""
-                aria-hidden="true"
-              />
-            )}
+            {item.bannerUrl && <img className="schedule-range-event-banner" src={item.bannerUrl} alt="" loading="lazy" />}
+            {!item.isAmatsuyu && (unitMeta?.logo || bannerCharacterId) && <span className="schedule-range-event-icons">
+              {!item.isAmatsuyu && unitMeta?.logo && (
+                <img className="schedule-range-unit-logo" src={unitMeta.logo} alt="" aria-hidden="true" />
+              )}
+              {!item.isAmatsuyu && bannerCharacterId && (
+                <img
+                  className="schedule-range-character-stamp"
+                  src={`/assets/stamps/${String(bannerCharacterId).padStart(2, '0')}.webp`}
+                  alt=""
+                  aria-hidden="true"
+                />
+              )}
+            </span>}
             {(item.isAmatsuyu || !hasEventIconPair) && (
               <span>{item.isAmatsuyu ? (locale === 'ja' ? 'あまつゆ' : locale === 'en' ? 'Amatsuyu' : '아마츠유') : getItemTitle(item, locale)}</span>
             )}
@@ -440,17 +457,20 @@ const ScheduleCalendarHeader = ({ children }) => {
   return (
     <>
       <section className="schedule-header" aria-label={text.calendar}>
-        <UpcomingEvents calendarAction={(
-          <button
-            type="button"
-            className="schedule-calendar-button"
-            aria-label={text.calendar}
-            title={text.calendar}
-            onClick={openCalendar}
-          >
-            <CalendarIcon />
-          </button>
-        )}>
+        <UpcomingEvents
+          onCalendarOpen={openCalendar}
+          calendarAction={(
+            <button
+              type="button"
+              className="schedule-calendar-button"
+              aria-label={text.calendar}
+              title={text.calendar}
+              onClick={openCalendar}
+            >
+              <CalendarIcon />
+            </button>
+          )}
+        >
           {children}
         </UpcomingEvents>
       </section>
@@ -459,9 +479,10 @@ const ScheduleCalendarHeader = ({ children }) => {
         <div className="schedule-modal-backdrop" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget) setCalendarOpen(false);
         }}>
-          <section ref={calendarDialogRef} className="schedule-calendar-modal" role="dialog" aria-modal="true" aria-label={text.calendar} tabIndex={-1}>
+          <section ref={calendarDialogRef} className={`schedule-calendar-modal ${isKorean ? 'is-kr-calendar' : ''}`} role="dialog" aria-modal="true" aria-label={text.calendar} tabIndex={-1}>
             <div className="schedule-month-toolbar">
-              <div className="schedule-month-navigation">
+              <div className={`schedule-month-navigation ${isKorean ? 'is-kr-calendar' : ''}`}>
+                {isKorean && <span className="schedule-reference-note">{text.shiftedEvents}</span>}
                 <button type="button" className="schedule-icon-button" aria-label={text.previousMonth} onClick={() => moveMonth(-1)}>
                   <ChevronIcon direction="left" />
                 </button>
@@ -506,7 +527,35 @@ const ScheduleCalendarHeader = ({ children }) => {
                   ))}
                 </div>
                 <div className="schedule-calendar-grid">
-                  {calendarDays.map((date) => {
+                  {isKorean ? Array.from({ length: calendarDays.length / 7 }, (_, week) => {
+                    const days = calendarDays.slice(week * 7, week * 7 + 7);
+                    const first = days[0];
+                    const last = days[6];
+                    const items = displayEntries.filter(item => {
+                      const start = parseDate(item.startDate);
+                      const end = parseDate(item.endDate) || start;
+                      return start <= last && end >= first;
+                    }).sort((a, b) => a.startDate.localeCompare(b.startDate) || a.endDate.localeCompare(b.endDate));
+                    const lanes = Math.max(0, ...days.map(day => items.filter(item => isBetween(day, parseDate(item.startDate), parseDate(item.endDate) || parseDate(item.startDate))).length));
+                    return (
+                      <div className="schedule-kr-week" key={toDateKey(first)} style={{ '--kr-range-lanes': lanes }}>
+                        {days.map(day => (
+                          <div key={toDateKey(day)} className={`schedule-day ${day.getMonth() === cursor.getMonth() ? '' : 'outside'} ${isSameDay(day, startOfDay(new Date())) ? 'today' : ''}`}>
+                            <div className="schedule-day-number">{day.getDate()}</div>
+                          </div>
+                        ))}
+                        <div className="schedule-kr-week-ranges">
+                          {items.map(item => {
+                            const start = parseDate(item.startDate);
+                            const end = parseDate(item.endDate) || start;
+                            const firstColumn = start <= first ? 0 : days.findIndex(day => isSameDay(day, start));
+                            const lastColumn = end >= last ? 6 : days.findIndex(day => isSameDay(day, end));
+                            return renderRangeSegment(item, days[firstColumn], { start: first, end: last, first: firstColumn, last: lastColumn });
+                          })}
+                        </div>
+                      </div>
+                    );
+                  }) : calendarDays.map((date) => {
                     const dateKey = toDateKey(date);
                     const daySingles = singleEntries.filter((item) => item.startDate === dateKey);
                     const dayRanges = rangeEntries.filter((item) => {
@@ -603,6 +652,7 @@ const ScheduleCalendarHeader = ({ children }) => {
                 </header>
                 <div className="schedule-detail-body">
                   <h3>{getItemTitle(selectedItem, locale)}</h3>
+                  {selectedItem.bannerUrl && <img className="schedule-event-detail-banner" src={selectedItem.bannerUrl} alt="" />}
                   {selectedItem.titleJa && selectedItem.titleJa !== getItemTitle(selectedItem, locale) && (
                     <p className="schedule-detail-japanese">{selectedItem.titleJa}</p>
                   )}

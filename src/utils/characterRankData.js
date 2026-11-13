@@ -4,24 +4,32 @@ import levels from '../data/levels.json';
 import { CHALL_MAX_STAGE } from '../data/challData';
 import { fetchJsonWithTimeout } from './dataLoader';
 import { API_BASE_URL, ASSET_BASE_URL, joinUrl } from '../config/env';
+import { getSelectedServer, getServerConfig, normalizeServer } from '../config/servers';
 
 const stages = Array.from({ length: 26 }, (_, i) => Array.from({ length: CHALL_MAX_STAGE }, (_, j) => ({
     characterId: i + 1, rank: j + 1, completeStageCharacterExp: 1,
 }))).flat();
 
-export const rankAssetUrl = path => joinUrl(ASSET_BASE_URL || 'https://asset.rilaksekai.com', path);
+export const rankAssetUrl = (path, server = getSelectedServer()) => joinUrl(
+    path.startsWith('suite/') ? getServerConfig(server).assetBase : ASSET_BASE_URL || 'https://asset.rilaksekai.com', path);
 export const rankApiUrl = path => joinUrl(API_BASE_URL || 'https://api.rilaksekai.com', `api/${path}`);
 export const RANK_REFRESH_MS = 5 * 60_000;
 export const bundledRankMaster = { missions, groups, levels, stages };
-let masterCache;
-export function loadRankMaster() {
-    if (masterCache && Date.now() - masterCache.at < RANK_REFRESH_MS) return masterCache.promise;
+// Older KR masters omit the fixed one-EXP reward on challenge-stage completion.
+export const normalizeRankStages = (rows, server) => normalizeServer(server) === 'kr'
+    ? rows.map(row => row.completeStageCharacterExp == null ? { ...row, completeStageCharacterExp: 1 } : row)
+    : rows;
+const masterCaches = new Map();
+export function loadRankMaster(server = getSelectedServer()) {
+    const region = normalizeServer(server);
+    const cached = masterCaches.get(region);
+    if (cached && Date.now() - cached.at < RANK_REFRESH_MS) return cached.promise;
     const entry = { at: Date.now() };
     entry.promise = Promise.all(['characterMissionV2s', 'characterMissionV2ParameterGroups', 'levels', 'challengeLiveStages']
-        .map(name => fetchJsonWithTimeout(rankAssetUrl(`suite/${name}.json`))))
-        .then(([missions, groups, levels, stages]) => ({ missions, groups, levels, stages }))
-        .catch(error => { if (masterCache === entry) masterCache = null; throw error; });
-    masterCache = entry;
+        .map(name => fetchJsonWithTimeout(rankAssetUrl(`suite/${name}.json`, region))))
+        .then(([missions, groups, levels, stages]) => ({ missions, groups, levels, stages: normalizeRankStages(stages, region) }))
+        .catch(error => { if (masterCaches.get(region) === entry) masterCaches.delete(region); throw error; });
+    masterCaches.set(region, entry);
     return entry.promise;
 }
 

@@ -1,3 +1,5 @@
+import { mergeStorageEntries, mergeTabTimes, storageTabTimes, TAB_TIMES_KEY } from './tabStateMerge';
+
 export const AUTO_ACCOUNT_STORAGE_KEYS = new Set([
   'language',
   'amatsuyu_notify_settings',
@@ -6,6 +8,7 @@ export const AUTO_ACCOUNT_STORAGE_KEYS = new Set([
   // savedFriendCode is intentionally excluded: it has a separate, explicit
   // account-profile opt-in and must not create an automatic-sync conflict.
   'charRankInputs',
+  'charRankImported',
   'charRankAddInputs',
   'charRankSelectedId',
   'calcPreviewCharId',
@@ -30,5 +33,12 @@ export const normalizeAutoAccountSnapshot = (value) => {
       entries[key] = source[key];
     }
   });
-  return { schemaVersion: 1, entries };
+  let storedTimes = {};
+  try { storedTimes = JSON.parse(source[TAB_TIMES_KEY] || '{}'); } catch { /* Older snapshots have no tab times. */ }
+  return { schemaVersion: 1, entries, tabUpdatedAt: mergeTabTimes(storedTimes, value?.tabUpdatedAt) };
 };
+export function mergeAutoAccountSnapshots(rawLocal, rawRemote, context = {}) {
+  const local = normalizeAutoAccountSnapshot(rawLocal), remote = normalizeAutoAccountSnapshot(rawRemote);
+  const entries = mergeStorageEntries(local.entries, remote.entries, local.tabUpdatedAt, remote.tabUpdatedAt, context);
+  return { schemaVersion: 1, entries, tabUpdatedAt: storageTabTimes(local.tabUpdatedAt, remote.tabUpdatedAt, entries, context) };
+}
