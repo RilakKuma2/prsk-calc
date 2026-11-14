@@ -16,7 +16,7 @@ function start() {
     active = queue.shift();
     try {
         if (!worker) {
-            worker = new Worker(new URL('./noteScore.worker.js', import.meta.url));
+            worker = new Worker(new URL('./noteScore.worker.js', import.meta.url), { type: 'module' });
             worker.onmessage = ({ data }) => {
                 if (data.id !== active?.id) return;
                 const job = active; active = null; job.cleanup();

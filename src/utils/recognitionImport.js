@@ -13,7 +13,8 @@ export function loadRecognitionState() {
         if(!response.ok)throw Error('불러오기 화면을 준비하지 못했어요. 새로고침 후 다시 시도해주세요.');
         const manifest=await response.json();
         if(manifest.version!==1||!/^\/recognition\/assets\/state-[\w-]+\.js$/.test(manifest.state))throw Error('불러오기 화면을 업데이트해주세요.');
-        return import(/* webpackIgnore: true */ `${base}${manifest.state}`);
+        // An absolute URL keeps Vite's dev server from treating this /public file as source.
+        return import(/* @vite-ignore */ new URL(`${base}${manifest.state}`, window.location.href).href);
     })().catch(error=>{statePromise=null;throw error;});
     return statePromise;
 }

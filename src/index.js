@@ -4,7 +4,6 @@ import { BrowserRouter } from 'react-router-dom';
 import './index.css';
 import App from './App';
 import './theme.css';
-import reportWebVitals from './reportWebVitals';
 import { installStaleAssetRecovery } from './utils/staleAssetRecovery';
 
 installStaleAssetRecovery();
@@ -18,9 +17,6 @@ root.render(
   </React.StrictMode>
 );
 
-// If you want to start measuring performance in your app, pass a function
-// to log results (for example: reportWebVitals(console.log))
-// or send to an analytics endpoint. Learn more: https://bit.ly/CRA-vitals
 // Register Service Worker for PWA cache and Push
 if ('serviceWorker' in navigator) {
   // The versioned URL prevents a browser/CDN-cached sw.js from masking a new
@@ -54,5 +50,3 @@ if ('serviceWorker' in navigator) {
       console.log('SW registration failed: ', registrationError);
     });
 }
-
-reportWebVitals();
