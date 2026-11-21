@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useAccountState, useAuth, useUserStateApi, AccountStateConflictDialog } from '../../login';
 import { loadRecognitionState, projectRecognizedCards, RECOGNITION_UPDATED } from '../../utils/recognitionImport';
+import { uiText, useUiText } from '../../utils/uiText';
 
 function SharedCardState({ runtime, paused }) {
+    const tx = useUiText();
     const { user } = useAuth(), api = useUserStateApi();
     const [readyUser, setReadyUser] = useState(), [error, setError] = useState(''), [retry, setRetry] = useState(0);
     useEffect(() => {
@@ -17,7 +19,7 @@ function SharedCardState({ runtime, paused }) {
                     catch (error) { if (error.status !== 409) throw error; }
                 }
                 if (!cancelled) { setError(''); setReadyUser(user.id); }
-            } catch (error) { if (!cancelled) setError(error.message || '계정의 카드 정보를 불러오지 못했어요.'); }
+            } catch (error) { if (!cancelled) setError(error.message || uiText('계정의 카드 정보를 불러오지 못했어요.')); }
         })();
         return () => { cancelled = true; };
     }, [runtime, paused, user, api, retry]);
@@ -44,19 +46,20 @@ function SharedCardState({ runtime, paused }) {
             projectRecognizedCards(value, runtime.cardFields(value));
             projected.current = signature;
             window.dispatchEvent(new CustomEvent(RECOGNITION_UPDATED, { detail: { kind: 'card' } }));
-        } catch (error) { setError(error.message || '카드 수치를 이 브라우저에 반영하지 못했어요.'); }
+        } catch (error) { setError(error.message || uiText('카드 수치를 이 브라우저에 반영하지 못했어요.')); }
     }, [runtime, paused, user, readyUser, value, status, retry]);
     return <>
-        {error && <div role="alert">{error} <button type="button" onClick={() => setRetry(value => value + 1)}>다시 시도</button></div>}
-        {status === 'error' && <p role="alert">카드 정보는 이 브라우저에 보관 중이에요. 계정 연결을 다시 확인해주세요.</p>}
-        <AccountStateConflictDialog open={Boolean(sync.conflict)} title="카드 보유 · 마랭 · 스킬 정보"
-            localSummary={`이 브라우저 · ${sync.conflict?.local.ownedCardIds.length || 0}종`}
-            remoteSummary={`계정 · ${sync.conflict?.remote.ownedCardIds.length || 0}종`}
+        {error && <div role="alert">{tx(error)} <button type="button" onClick={() => setRetry(value => value + 1)}>{tx('다시 시도')}</button></div>}
+        {status === 'error' && <p role="alert">{tx('카드 정보는 이 브라우저에 보관 중이에요. 계정 연결을 다시 확인해주세요.')}</p>}
+        <AccountStateConflictDialog open={Boolean(sync.conflict)} title={tx('카드 보유 · 마랭 · 스킬 정보')}
+            localSummary={tx('이 브라우저 · {n}종', { n: sync.conflict?.local.ownedCardIds.length || 0 })}
+            remoteSummary={tx('계정 · {n}종', { n: sync.conflict?.remote.ownedCardIds.length || 0 })}
             busy={status === 'saving'} onChoose={sync.resolveConflict} />
     </>;
 }
 
 export default function CardCollectionSync(props) {
+    const tx = useUiText();
     const [runtime, setRuntime] = useState(null), [error, setError] = useState(''), [retry, setRetry] = useState(0);
     useEffect(() => {
         let live = true;
@@ -65,5 +68,5 @@ export default function CardCollectionSync(props) {
         return () => { live = false; };
     }, [retry]);
     if (runtime) return <SharedCardState {...props} runtime={runtime} />;
-    return error ? <div role="alert">{error} <button type="button" onClick={() => setRetry(value => value + 1)}>다시 시도</button></div> : null;
+    return error ? <div role="alert">{tx(error)} <button type="button" onClick={() => setRetry(value => value + 1)}>{tx('다시 시도')}</button></div> : null;
 }

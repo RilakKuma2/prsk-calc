@@ -1,5 +1,6 @@
 import { LiveCalculator, LiveType } from 'sekai-calculator';
 import { getMusicMetaSync } from './dataLoader';
+import { uiText } from './uiText';
 
 // Swap before both skill-order optimization and scoring; never mutate cached rows.
 const withSkillPush = (meta, liveType, enabled) => {
@@ -22,7 +23,7 @@ export const createDummyCard = (skillScoreUp, power) => {
         skillLevel: 4,
         skillName: 'Score Up',
         skillShortDescription: `Score +${skillScoreUp}%`,
-        skillDescription: `5초간 스코어가 ${skillScoreUp}% 상승한다`,
+        skillDescription: uiText('5초간 스코어가 {value}% 상승한다', { value: skillScoreUp }),
         skillEffectType: 'score_up',
         skillEffectValue: skillScoreUp,
         skillEffectDuration: 5,

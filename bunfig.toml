@@ -1,0 +1,6 @@
+# Let Vite load .env files for the selected mode.
+env = false
+
+[run]
+# Use the Bun runtime for node commands and CLI shebangs.
+bun = true

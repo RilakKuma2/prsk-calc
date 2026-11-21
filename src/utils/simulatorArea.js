@@ -1,4 +1,5 @@
 import { readJsonStorage, readStorageItem, writeJsonStorage, writeStorageItem } from './safeStorage';
+import { uiText } from './uiText';
 
 export const AREA_EFFECTS_KEY = 'sekai-game-area-effects-v1';
 export const SIMULATOR_AREA_EDITED = 'calc-simulator-area-edited';
@@ -46,7 +47,7 @@ export function storeSimulatorAreaEdits(settings, keys) {
     }
     Object.assign(next.effects, fields);
     if (JSON.stringify(next) === JSON.stringify(old)) return;
-    if (!writeJsonStorage(AREA_EFFECTS_KEY, next)) throw Error('에어리어 수치를 저장하지 못했어요.');
+    if (!writeJsonStorage(AREA_EFFECTS_KEY, next)) throw Error(uiText(uiText('에어리어 수치를 저장하지 못했어요.')));
     writeStorageItem(`${AREA_EFFECTS_KEY}:dirty`, '1');
     window.dispatchEvent(new CustomEvent(SIMULATOR_AREA_EDITED));
 }
@@ -54,7 +55,7 @@ export function storeSimulatorAreaEdits(settings, keys) {
 // A default 50+ rank is still an assumption; remember explicit entry/import
 // separately so entering the same value also clears the input reminder.
 export function markSimulatorRanksEntered(preset) {
-    if (!writeStorageItem(`ebc_rank_entered_${preset}`, '1')) throw Error('캐랭 입력 여부를 저장하지 못했어요.');
+    if (!writeStorageItem(`ebc_rank_entered_${preset}`, '1')) throw Error(uiText(uiText('캐랭 입력 여부를 저장하지 못했어요.')));
 }
 export function simulatorRanksEntered(settings, preset, defaultRank = 51) {
     return readStorageItem(`ebc_rank_entered_${preset}`) === '1' || Object.values(settings.characters || {}).some(character =>

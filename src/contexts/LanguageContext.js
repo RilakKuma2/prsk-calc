@@ -1,11 +1,11 @@
-import React, { createContext, useState, useContext, useEffect } from 'react';
+import React, { useState, useContext, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ko from '../locales/ko';
 import ja from '../locales/ja';
 import en from '../locales/en';
 import { readStorageItem, writeStorageItem } from '../utils/safeStorage';
-
-const LanguageContext = createContext();
+import { LanguageContext } from './LanguageContextObject';
+import { setUiLanguage } from '../utils/uiText';
 const SUPPORTED_LANGUAGES = ['ko', 'ja', 'en'];
 
 export const LanguageProvider = ({ children }) => {
@@ -36,6 +36,8 @@ export const LanguageProvider = ({ children }) => {
         // 4. Default
         return 'ko';
     });
+
+    setUiLanguage(language);
 
     const updateManifestAndTitle = (lang) => {
         // Update manifest

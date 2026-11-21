@@ -41,6 +41,7 @@ import {
   resolvePredictionLastUpdated,
   shouldHideCompletedPrediction,
 } from '../utils/predictionDisplay';
+import { uiText } from '../utils/uiText';
 
 const GENERAL_ALLOWED_RANKS = [
   1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
@@ -1759,7 +1760,7 @@ const FireTab = ({ surveyData, setSurveyData }) => {
               type="number"
               value={liveEstimate.loading ? '' : score3}
               readOnly
-              title={`${getEventLiveSource(surveyData).label} · 덱·곡 설정에서 변경`}
+              title={uiText('{name} · 덱·곡 설정에서 변경', { name: uiText(getEventLiveSource(surveyData).label) })}
               onFocus={(e) => e.target.select()}
               placeholder="2.8"
               className="w-full text-center bg-gray-50 border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-medium transition-shadow"

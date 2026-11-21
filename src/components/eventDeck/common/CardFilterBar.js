@@ -5,7 +5,10 @@ import SmartImage from './SmartImage';
 import { characterMapping } from '../characterMapping';
 import SongDualRangeSlider from './SongDualRangeSlider';
 import { unitLogos } from '../metadata';
-const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [], setSelectedUnits = null, selectedTypes = [], setSelectedTypes = null, selectedRarities = [], setSelectedRarities = null, selectedSkills = [], setSelectedSkills = null, selectedAttributes = [], setSelectedAttributes = null, startDate = '', setStartDate = null, endDate = '', setEndDate = null, showDateFilter = false, filterOptions = {}, hideRarity = false, onReset = null, dateRange = null, popupContainer = null, characterOnly = false, characterAttributeOnly = false, singleCharacter = false, characterLabel = '캐릭터', disabledCharacters = [] }) => {
+import { useEventDeckText } from '../i18n';
+const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [], setSelectedUnits = null, selectedTypes = [], setSelectedTypes = null, selectedRarities = [], setSelectedRarities = null, selectedSkills = [], setSelectedSkills = null, selectedAttributes = [], setSelectedAttributes = null, startDate = '', setStartDate = null, endDate = '', setEndDate = null, showDateFilter = false, filterOptions = {}, hideRarity = false, onReset = null, dateRange = null, popupContainer = null, characterOnly = false, characterAttributeOnly = false, singleCharacter = false, characterLabel: suppliedCharacterLabel, disabledCharacters = [] }) => {
+    const { tr, name: displayName } = useEventDeckText();
+    const characterLabel = suppliedCharacterLabel || tr('캐릭터');
     const { RARITIES, TYPES, SKILLS, ATTRIBUTES, UNITS } = filterOptions;
     const [activeFilter, setActiveFilter] = useState(null);
     const [showVSOptions, setShowVSOptions] = useState(false);
@@ -315,7 +318,7 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
 
                 {/* 1. Character Filter */}
                 <div ref={setAnchorRef('character')} className="filter-anchor" style={{ position: 'relative' }}>
-                    <button type="button" aria-label={`${characterLabel} 선택`} aria-expanded={activeFilter === 'character'} onClick={() => toggleActiveFilter('character')} className={`filter-btn ${activeFilter === 'character' || selectedChars.length > 0 ? 'active' : ''}`}>
+                    <button type="button" aria-label={tr('{name} 선택', { name: characterLabel })} aria-expanded={activeFilter === 'character'} onClick={() => toggleActiveFilter('character')} className={`filter-btn ${activeFilter === 'character' || selectedChars.length > 0 ? 'active' : ''}`}>
                         {characterLabel}
                         {selectedChars.length > 0 && (<div style={{ display: 'flex', alignItems: 'center', gap: '2px', marginLeft: '4px' }}>
                                 <img src={getStampPath(selectedChars[0])} alt="" style={{ width: '16px', height: '16px', borderRadius: '50%' }}/>
@@ -324,7 +327,7 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                     </button>
                     {renderPopup('character', {}, (<>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                                <div style={{ fontSize: '11px', color: 'var(--theme-text-muted, #888)' }}>{singleCharacter ? `${characterLabel} 선택` : '캐릭터 선택 (다중선택)'}</div>
+                                <div style={{ fontSize: '11px', color: 'var(--theme-text-muted, #888)' }}>{singleCharacter ? tr('{name} 선택', { name: characterLabel }) : tr('캐릭터 선택 (다중선택)')}</div>
                                 {(singleCharacter || selectedChars.length > 0) && (<button type="button" onClick={() => { setSelectedChars([]); if (singleCharacter) {
                 setActiveFilter(null);
                 anchorRefs.current.character?.querySelector('button')?.focus({ preventScroll: true });
@@ -339,7 +342,7 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                     fontWeight: 600,
                     transition: 'all 0.15s ease'
                 }}>
-                                        {singleCharacter ? '자동 선택' : '해제'}
+                                        {tr(singleCharacter ? '자동 선택' : '해제')}
                                     </button>)}
                             </div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
@@ -347,7 +350,7 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                                         {group.chars.map(charName => {
                     const isSelected = selectedChars.includes(charName);
                     const disabled = disabledCharacters.includes(charName);
-                    return (<button type="button" key={charName} disabled={disabled} aria-label={charName} aria-pressed={isSelected} onClick={() => {
+                    return (<button type="button" key={charName} disabled={disabled} aria-label={displayName(charName)} aria-pressed={isSelected} onClick={() => {
                             if (singleCharacter) {
                                 setSelectedChars([charName]);
                                 setActiveFilter(null);
@@ -365,8 +368,8 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                             overflow: 'hidden',
                             transition: 'all 0.2s',
                             boxShadow: isSelected ? '0 2px 8px var(--theme-accent-soft, rgba(255, 111, 168, 0.4))' : 'none'
-                        }} title={charName}>
-                                                    <SmartImage src={getStampPath(charName)} alt={charName} style={{ width: '100%', height: '100%', objectFit: 'cover' }}/>
+                        }} title={displayName(charName)}>
+                                                    <SmartImage src={getStampPath(charName)} alt={displayName(charName)} style={{ width: '100%', height: '100%', objectFit: 'cover' }}/>
                                                 </button>);
                 })}
                                     </div>))}
@@ -377,11 +380,11 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                 {!characterOnly && <>
                 {setSelectedUnits && UNITS && (<div ref={setAnchorRef('unit')} className="filter-anchor" style={{ position: 'relative' }}>
                         <button onClick={() => toggleActiveFilter('unit')} className={`filter-btn ${activeFilter === 'unit' || selectedUnits.length > 0 ? 'active' : ''}`}>
-                            유닛 {selectedUnits.length > 0 && `(${selectedUnits.length})`}
+                            {tr('유닛')} {selectedUnits.length > 0 && `(${selectedUnits.length})`}
                         </button>
                         {renderPopup('unit', { width: '294px' }, (<>
                                 <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '6px' }}>
-                                    <button className="filter-option-btn" aria-label="유닛 전체 선택 해제" title="전체 보기" onClick={() => { setSelectedUnits([]); setShowVSOptions(false); }}>
+                                    <button className="filter-option-btn" aria-label={tr('유닛 전체 선택 해제')} title={tr('전체 보기')} onClick={() => { setSelectedUnits([]); setShowVSOptions(false); }}>
                                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                                             <path d="M3 10a9 9 0 1 1 2 8M3 4v6h6"/>
                                         </svg>
@@ -407,10 +410,10 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                                             </button>);
                     })}
                                 </div>
-                                {showVSOptions && (<div role="group" aria-label="버싱 범위" style={{ display: 'flex', gap: '6px', marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--theme-border, #ddd)' }}>
+                                {showVSOptions && (<div role="group" aria-label={tr('버싱 범위')} style={{ display: 'flex', gap: '6px', marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--theme-border, #ddd)' }}>
                                         {UNITS.filter(unit => unit.value === vsUnit || unit.value === 'original_vs').map(unit => (<button key={unit.value} aria-label={unit.label} title={unit.label} aria-pressed={selectedUnits.includes(unit.value)} className={`filter-option-btn ${selectedUnits.includes(unit.value) ? 'selected' : ''}`} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }} onClick={() => selectVSOption(unit.value)}>
                                                 <img src={unitLogos[unit.value]} alt="" style={{ width: '64px', height: '32px', objectFit: 'contain' }}/>
-                                                {unit.value === 'original_vs' && <span style={{ fontSize: '11px' }}>(원시)</span>}
+                                                {unit.value === 'original_vs' && <span style={{ fontSize: '11px' }}>{tr('(원시)')}</span>}
                                             </button>))}
                                     </div>)}
                             </>))}
@@ -419,10 +422,10 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                 {/* 2. Rarity Filter */}
                 {!hideRarity && (<div ref={setAnchorRef('rarity')} className="filter-anchor" style={{ position: 'relative' }}>
                         <button onClick={() => toggleActiveFilter('rarity')} className={`filter-btn ${activeFilter === 'rarity' || selectedRarities.length > 0 ? 'active' : ''}`}>
-                            레어리티 {selectedRarities.length > 0 && '●'}
+                            {tr('레어리티')} {selectedRarities.length > 0 && '●'}
                         </button>
                         {renderPopup('rarity', { minWidth: '150px' }, (<>
-                                <div style={{ fontSize: '11px', color: 'var(--theme-text-subtle)', marginBottom: '8px' }}>레어리티</div>
+                                <div style={{ fontSize: '11px', color: 'var(--theme-text-subtle)', marginBottom: '8px' }}>{tr('레어리티')}</div>
                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                                     {RARITIES.map(rarity => (<button key={rarity} onClick={() => toggleFilter(selectedRarities, setSelectedRarities, rarity)} className={`filter-option-btn ${selectedRarities.includes(rarity) ? 'selected' : ''}`}>
                                             {rarity === 'BD' ? (<span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -448,13 +451,13 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                 {/* 3. Attribute Filter */}
                 {ATTRIBUTES && (<div ref={setAnchorRef('attribute')} className="filter-anchor" style={{ position: 'relative' }}>
                         <button onClick={() => toggleActiveFilter('attribute')} className={`filter-btn ${activeFilter === 'attribute' || (selectedAttributes && selectedAttributes.length > 0) ? 'active' : ''}`}>
-                            속성 {selectedAttributes && selectedAttributes.length > 0 && (<div style={{ display: 'flex', alignItems: 'center', gap: '2px', marginLeft: '4px' }}>
+                            {tr('속성')} {selectedAttributes && selectedAttributes.length > 0 && (<div style={{ display: 'flex', alignItems: 'center', gap: '2px', marginLeft: '4px' }}>
                                     <img src={`/assets/card_style/${selectedAttributes[0]}.webp`} alt="" style={{ width: '16px', height: '16px' }}/>
                                     {selectedAttributes.length > 1 && <span style={{ fontSize: '11px', background: 'rgba(0,0,0,0.2)', padding: '0 4px', borderRadius: 'var(--radius-xs)' }}>+{selectedAttributes.length - 1}</span>}
                                 </div>)}
                         </button>
                         {renderPopup('attribute', { minWidth: '180px' }, (<>
-                                <div style={{ fontSize: '11px', color: 'var(--theme-text-subtle)', marginBottom: '8px' }}>속성</div>
+                                <div style={{ fontSize: '11px', color: 'var(--theme-text-subtle)', marginBottom: '8px' }}>{tr('속성')}</div>
                                 <div className="filter-option-grid mobile-two-row attribute-grid" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'center' }}>
                                     {ATTRIBUTES.map(attr => {
                         const isSelected = selectedAttributes && selectedAttributes.includes(attr.value);
@@ -469,8 +472,8 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center'
-                            }} title={attr.label}>
-                                                <img src={`/assets/card_style/${attr.value}.webp`} alt={attr.label} style={{ width: '30px', height: '30px' }}/>
+                            }} title={tr(attr.label)}>
+                                                <img src={`/assets/card_style/${attr.value}.webp`} alt={tr(attr.label)} style={{ width: '30px', height: '30px' }}/>
                                             </div>);
                     })}
                                 </div>
@@ -481,10 +484,10 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                 {!characterAttributeOnly && <>
                 <div ref={setAnchorRef('type')} className="filter-anchor" style={{ position: 'relative' }}>
                     <button onClick={() => toggleActiveFilter('type')} className={`filter-btn ${activeFilter === 'type' || selectedTypes.length > 0 ? 'active' : ''}`}>
-                        종류 {selectedTypes.length > 0 && '●'}
+                        {tr('종류')} {selectedTypes.length > 0 && '●'}
                     </button>
                     {renderPopup('type', { minWidth: '150px' }, (<>
-                            <div style={{ fontSize: '11px', color: 'var(--theme-text-subtle)', marginBottom: '8px' }}>카드 종류</div>
+                            <div style={{ fontSize: '11px', color: 'var(--theme-text-subtle)', marginBottom: '8px' }}>{tr('카드 종류')}</div>
                             <div className="filter-option-grid mobile-two-row" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                                 {TYPES.map(type => (<button key={type.value} onClick={() => toggleFilter(selectedTypes, setSelectedTypes, type.value)} className={`filter-option-btn ${selectedTypes.includes(type.value) ? 'selected' : ''}`}>
                                         {type.label}
@@ -496,10 +499,10 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                 {/* 5. Skill Filter */}
                 <div ref={setAnchorRef('skill')} className="filter-anchor" style={{ position: 'relative' }}>
                     <button onClick={() => toggleActiveFilter('skill')} className={`filter-btn ${activeFilter === 'skill' || selectedSkills.length > 0 ? 'active' : ''}`}>
-                        스킬 {selectedSkills.length > 0 && '●'}
+                        {tr('스킬')} {selectedSkills.length > 0 && '●'}
                     </button>
                     {renderPopup('skill', { minWidth: '200px' }, (<>
-                            <div style={{ fontSize: '11px', color: 'var(--theme-text-subtle)', marginBottom: '8px' }}>스킬</div>
+                            <div style={{ fontSize: '11px', color: 'var(--theme-text-subtle)', marginBottom: '8px' }}>{tr('스킬')}</div>
                             <div className="filter-option-grid mobile-two-row" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                                 {SKILLS.map(skill => (<button key={skill.value} onClick={() => toggleFilter(selectedSkills, setSelectedSkills, skill.value)} className={`filter-option-btn ${selectedSkills.includes(skill.value) ? 'selected' : ''}`}>
                                         {skill.label}
@@ -512,17 +515,17 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                 </>}
                 {showDateFilter && (<div ref={setAnchorRef('date')} className="filter-anchor" style={{ position: 'relative' }}>
                         <button onClick={() => toggleActiveFilter('date')} className={`filter-btn ${activeFilter === 'date' || startDate || endDate ? 'active' : ''}`}>
-                            날짜 {(startDate || endDate) && '●'}
+                            {tr('날짜')} {(startDate || endDate) && '●'}
                         </button>
                         {renderPopup('date', { minWidth: '220px' }, (<>
-                                <div style={{ fontSize: '11px', color: 'var(--theme-text-subtle)', marginBottom: '8px' }}>날짜 범위 (출시일 기준)</div>
+                                <div style={{ fontSize: '11px', color: 'var(--theme-text-subtle)', marginBottom: '8px' }}>{tr('날짜 범위 (출시일 기준)')}</div>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                        <label style={{ fontSize: '12px', width: '40px' }}>시작일</label>
+                                        <label style={{ fontSize: '12px', width: '40px' }}>{tr('시작일')}</label>
                                         <input type="date" value={startDate || ''} onChange={(e) => setStartDate(e.target.value)} style={{ padding: '4px', borderRadius: 'var(--radius-xs)', border: '1px solid var(--theme-border)', flex: 1, fontFamily: 'inherit' }}/>
                                     </div>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                        <label style={{ fontSize: '12px', width: '40px' }}>종료일</label>
+                                        <label style={{ fontSize: '12px', width: '40px' }}>{tr('종료일')}</label>
                                         <input type="date" value={endDate || ''} onChange={(e) => setEndDate(e.target.value)} style={{ padding: '4px', borderRadius: 'var(--radius-xs)', border: '1px solid var(--theme-border)', flex: 1, fontFamily: 'inherit' }}/>
                                     </div>
                                     <div style={{ marginTop: '10px', padding: '0 10px' }}>
@@ -533,7 +536,7 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                 />
                                     </div>
                                     {(startDate || endDate) && (<button onClick={() => { setStartDate(''); setEndDate(''); }} style={{ padding: '4px', background: 'var(--theme-surface-soft)', border: '1px solid var(--theme-border)', borderRadius: 'var(--radius-xs)', cursor: 'pointer', fontSize: '12px', marginTop: '4px' }}>
-                                            날짜 초기화
+                                            {tr('날짜 초기화')}
                                         </button>)}
                                 </div>
                             </>))}
@@ -555,7 +558,7 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                     alignItems: 'center',
                     boxShadow: 'var(--liquid-glass-shadow-sm)'
                 }} className="filter-reset-btn">
-                        초기화
+                        {tr('초기화')}
                     </button>)}
                 </>}
             </div>

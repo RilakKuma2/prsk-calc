@@ -5,6 +5,7 @@ import { calculateNoteScore, noteInput } from '../utils/noteScoreClient';
 import useProgressiveNoteScores from '../hooks/useProgressiveNoteScores';
 import { buildMusicMetaLookup, getMusicMetas, getSongOptionsSync, searchSongOptionsSync } from '../utils/dataLoader';
 import { LiveType } from 'sekai-calculator';
+import { chartViewerUrl } from '../config/env';
 import { useTranslation } from '../contexts/LanguageContext';
 import CustomSelectDropdown from './common/CustomSelectDropdown';
 import SkillPushControl, { SkillPushHelp } from './common/SkillPushControl';
@@ -20,6 +21,9 @@ const EMPTY_CHALLENGE_DECK = {
     skillMember5: ''
 };
 const CHALLENGE_DISPLAY_LIMIT = 100;
+// Lines under the detail scores: squeeze, then drop, with normal replacing the active mode.
+const ALTERNATE_VARIANTS = { normal: ['squeezed', 'dropped'], squeezed: ['normal', 'dropped'], dropped: ['squeezed', 'normal'] };
+const ALTERNATE_LABEL_COLORS = { normal: 'text-gray-500', squeezed: 'text-indigo-500', dropped: 'text-orange-500' };
 let cachedTopChallengeTargets = null;
 
 const buildPaginationItems = (currentPage, totalPages, maxItems) => {
@@ -94,7 +98,7 @@ const getOrderedMemberIds = (orderedSkills, members) => {
     });
 };
 
-function SkillOrderEditor({ result, calculationInput, opposite, oppositeLabel, scoreRows, rowKey }) {
+function SkillOrderEditor({ result, calculationInput, variant, alternates, scoreRows, rowKey }) {
     const { t } = useTranslation();
     const headerRef = useRef(null);
     const [scorePosition, setScorePosition] = useState(null);
@@ -117,6 +121,19 @@ function SkillOrderEditor({ result, calculationInput, opposite, oppositeLabel, s
         Array.from(row.cells).forEach(cell => observer.observe(cell));
         return () => observer.disconnect();
     }, [scoreRows, rowKey]);
+    // Alternate-score labels hang left of the max column; keep the controls clear of them.
+    const [labelEdge, setLabelEdge] = useState(null);
+    const labelText = alternates.map(item => item.label).join('|');
+    useLayoutEffect(() => {
+        const header = headerRef.current;
+        if (!header) return;
+        const origin = header.getBoundingClientRect().left;
+        const lefts = Array.from(header.querySelectorAll('[data-alt-label]'), label => label.getBoundingClientRect().left - origin);
+        const edge = lefts.length ? Math.round(Math.min(...lefts)) : null;
+        setLabelEdge(previous => previous === edge ? previous : edge);
+    }, [scorePosition, labelText]);
+    const controlsWidth = scorePosition
+        ? Math.max(0, Math.min(scorePosition.controls, labelEdge == null ? Infinity : labelEdge - 8)) : '55%';
     const memberValues = [calculationInput.skillLeader, calculationInput.skillMember2,
         calculationInput.skillMember3, calculationInput.skillMember4, calculationInput.skillMember5].map(Number);
     const members = memberValues.map((skill, i) => ({ id: i, shortLabel: i === 0 ? 'L' : String(i + 1), skill }));
@@ -133,7 +150,7 @@ function SkillOrderEditor({ result, calculationInput, opposite, oppositeLabel, s
     }, [scope]);
     const displayedIds = isEditing ? orderedMemberIds : optimalOrderIds;
     const orderedSkills = displayedIds.map(id => members[id].skill);
-    const request = JSON.stringify(noteInput({ ...calculationInput, orderedSkills, precomputeSkillPush: true }));
+    const request = JSON.stringify(noteInput({ ...calculationInput, orderedSkills, precomputeSkillPush: true, precomputeSkillDrop: true }));
     useEffect(() => {
         if (!isEditing) return undefined;
         const controller = new AbortController();
@@ -143,10 +160,13 @@ function SkillOrderEditor({ result, calculationInput, opposite, oppositeLabel, s
         return () => controller.abort();
     }, [isEditing, request]);
     const activeCustom = customState?.request === request ? customState : null;
-    const activeResult = isEditing
-        ? activeCustom?.variants?.[calculationInput.skillPush ? 'squeezed' : 'normal'] : result;
+    const activeResult = isEditing ? activeCustom?.variants?.[variant] : result;
     const displayedScore = isEditing ? activeResult?.score : result.max;
-    const gains = activeResult?.skillPushGains;
+    const dropped = variant === 'dropped';
+    // Per-activation score change: squeeze gains, or losses when edge notes are dropped.
+    const gains = dropped ? activeResult?.skillDropLosses : activeResult?.skillPushGains;
+    const gainHelp = t(dropped ? 'challenge_score.drop_loss_help' : 'challenge_score.squeeze_gain_help');
+    const gainClass = dropped ? 'text-blue-500' : 'text-pink-500';
     const handleSlotClick = index => {
         if (selectedSlotIndex === null) { setSelectedSlotIndex(index); return; }
         if (selectedSlotIndex !== index) setOrderedMemberIds(current => {
@@ -158,32 +178,35 @@ function SkillOrderEditor({ result, calculationInput, opposite, oppositeLabel, s
     };
     const gainText = index => gains ? `${gains[index] >= 0 ? '+' : ''}${gains[index].toLocaleString()}` : '—';
     return <div>
-        <div ref={headerRef} className="relative mb-2">
-        <div className="flex flex-wrap items-center gap-2" style={{ width: scorePosition?.controls ?? '55%' }}>
-            <h4 className="text-sm font-bold text-gray-700">
+        <div ref={headerRef} className="relative mb-2 min-h-[2.5rem] flex items-center">
+        <div className="flex flex-wrap items-center gap-2" style={{ width: controlsWidth }}>
+            <h4 className="text-sm md:text-base font-bold text-gray-700">
                 {t(isEditing ? 'challenge_score.custom_skill_order' : 'challenge_score.optimal_skill_order')}
             </h4>
-            <SkillPushHelp label={t('challenge_score.squeeze_gain_help')} description={t('challenge_score.squeeze_gain_help')} />
+            <SkillPushHelp label={gainHelp} description={gainHelp} />
             <button type="button" onClick={() => {
                 if (!isEditing) setOrderedMemberIds(optimalOrderIds);
                 setSelectedSlotIndex(null);
                 setIsEditing(value => !value);
-            }} className="shrink-0 rounded-md border border-indigo-200 bg-indigo-50 text-indigo-600 px-2 py-1 text-[10px] md:text-xs font-bold">
+            }} className="shrink-0 rounded-md border border-indigo-200 bg-indigo-50 text-indigo-600 px-2 py-1 text-[11px] md:text-xs font-bold">
                 {t(isEditing ? 'challenge_score.restore_optimal_order' : 'challenge_score.set_custom_skill_order')}
             </button>
-            {isEditing && <span className="font-mono text-xs font-bold text-indigo-600">
+            {isEditing && <span className="tabular-nums text-xs font-bold text-indigo-600">
                 {displayedScore == null
                     ? t(activeCustom?.error ? 'power.note_failed' : 'power.note_calculating') : displayedScore.toLocaleString()}
             </span>}
         </div>
-        <span className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 font-mono text-pink-500 text-[11px] md:text-xs font-medium whitespace-nowrap"
-            style={{ left: scorePosition?.max ?? '67.5%' }} aria-label={`${oppositeLabel}: ${opposite.max}`}>
-            {opposite.max?.toLocaleString() ?? '—'}
-        </span>
-        <span className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 font-mono text-blue-500 text-[11px] md:text-xs font-medium whitespace-nowrap"
-            style={{ left: scorePosition?.min ?? '90%' }} aria-label={`${oppositeLabel}: ${opposite.min}`}>
-            {opposite.min?.toLocaleString() ?? '—'}
-        </span>
+        {/* Numbers centre under the row's max/min scores; labels sit once, left of the max column. */}
+        {[['max', '67.5%', 'text-pink-500'], ['min', '90%', 'text-blue-500']].map(([field, fallback, color]) =>
+            <div key={field} className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1"
+                style={{ left: scorePosition?.[field] ?? fallback }}>
+                {alternates.map(item => <span key={item.key} aria-label={`${item.label}: ${item[field] ?? '—'}`}
+                    className={`relative whitespace-nowrap text-xs md:text-sm font-semibold leading-tight tabular-nums ${color}`}>
+                    {field === 'max' && <span data-alt-label aria-hidden="true"
+                        className={`absolute right-full mr-2 text-[11px] md:text-[13px] font-medium ${ALTERNATE_LABEL_COLORS[item.key]}`}>{item.label}</span>}
+                    {item[field]?.toLocaleString() ?? '—'}
+                </span>)}
+            </div>)}
         </div>
         <div className="grid grid-cols-6 gap-0.5 md:gap-2 pb-2">
             {displayedIds.map((id, index) => {
@@ -198,19 +221,34 @@ function SkillOrderEditor({ result, calculationInput, opposite, oppositeLabel, s
                         <span className="font-bold text-sm max-[375px]:text-xs md:text-base leading-none">{member.skill}%</span>
                         {isEditing && <span className="mt-0.5 text-[8px] font-bold leading-none">{member.shortLabel}</span>}
                     </button>
-                    <span className="text-[10px] text-gray-500 mt-1 whitespace-nowrap">{index + 1}{t('challenge_score.suffix_order')}</span>
-                    <span className="font-mono text-[10px] md:text-xs font-bold text-pink-500 whitespace-nowrap">{gainText(index)}</span>
+                    <span className="text-[11px] md:text-xs text-gray-500 mt-1 whitespace-nowrap">{index + 1}{t('challenge_score.suffix_order')}</span>
+                    <span className={`tabular-nums text-[11px] md:text-sm font-bold whitespace-nowrap ${gainClass}`}>{gainText(index)}</span>
                 </div>;
             })}
             <div className="flex flex-col items-center min-w-0">
                 <div className="w-11 h-11 max-[375px]:w-9 max-[375px]:h-9 md:w-12 md:h-12 rounded-lg flex items-center justify-center font-bold text-sm max-[375px]:text-xs md:text-base shadow-sm border bg-gray-100 text-gray-400 border-gray-200">
                     {calculationInput.skillLeader}%
                 </div>
-                <span className="text-[10px] text-gray-400 mt-1 whitespace-nowrap">{t('challenge_score.encore')}</span>
-                <span className="font-mono text-[10px] md:text-xs font-bold text-pink-500 whitespace-nowrap">{gainText(5)}</span>
+                <span className="text-[11px] md:text-xs text-gray-400 mt-1 whitespace-nowrap">{t('challenge_score.encore')}</span>
+                <span className={`tabular-nums text-[11px] md:text-sm font-bold whitespace-nowrap ${gainClass}`}>{gainText(5)}</span>
             </div>
         </div>
-        {isEditing && <p className="mt-2 text-center text-[10px] font-medium text-gray-500">{t('challenge_score.custom_order_help')}</p>}
+        {isEditing && <p className="mt-2 text-center text-[11px] md:text-xs font-medium text-gray-500">{t('challenge_score.custom_order_help')}</p>}
+    </div>;
+}
+
+// Ratio heading with a chart link; the viewer opens with skill ranges shaded.
+function SkillRatioHeading({ songId, difficulty }) {
+    const { t } = useTranslation();
+    return <div className="mb-2 flex items-center justify-between gap-2">
+        <h4 className="text-sm md:text-base font-bold text-gray-700">{t('challenge_score.skill_score_ratio')}</h4>
+        <a href={chartViewerUrl(songId, difficulty)} target="_blank" rel="noopener noreferrer"
+            className="shrink-0 inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] md:text-xs font-bold text-indigo-600 hover:bg-indigo-100 transition-colors">
+            {t('challenge_score.view_chart')}
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M8 4H4v12h12v-4M11 3h6v6M17 3l-8 8" />
+            </svg>
+        </a>
     </div>;
 }
 
@@ -218,6 +256,8 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
     const { t, language } = useTranslation();
     const scoreRows = useRef(new Map());
     const skillPush = surveyData.skillPush === true;
+    // Squeezing and dropping are opposite timing assumptions; the toggles exclude each other.
+    const skillDrop = surveyData.skillDrop === true && !skillPush;
     // Initialize or read from surveyData
     // Using 'challengeDeck' to separate from 'autoDeck'
     const deck = useMemo(() => surveyData.challengeDeck || EMPTY_CHALLENGE_DECK, [surveyData.challengeDeck]);
@@ -237,10 +277,15 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
     const [musicMetas, setMusicMetas] = useState(null);
     const [targetSongs, setTargetSongs] = useState(null);
     const [batchVariants, setBatchVariants] = useState(null);
-    const variant = skillPush ? 'squeezed' : 'normal';
-    const oppositeVariant = skillPush ? 'normal' : 'squeezed';
-    const oppositeLabel = t(skillPush ? 'challenge_score.unsqueezed_score' : 'challenge_score.squeezed_score');
-    const batchResults = batchVariants?.[variant] ?? null;
+    const variant = skillPush ? 'squeezed' : skillDrop ? 'dropped' : 'normal';
+    // Meta coefficients have no drop variant; normal values stand in until note scores arrive.
+    const metaVariant = skillDrop ? 'normal' : variant;
+    // Detail rows also show squeeze and drop scores; normal takes the active mode's line.
+    const alternatesFor = (noteResult, metaScores) => ALTERNATE_VARIANTS[variant].map(key => ({
+        key, label: t(`challenge_score.variant_${key}`),
+        max: noteResult?.[key]?.max ?? metaScores[key]?.max, min: noteResult?.[key]?.min ?? metaScores[key]?.min,
+    }));
+    const batchResults = batchVariants?.[metaVariant] ?? null;
     const [sortConfig, setSortConfig] = useState({ key: 'max', direction: 'desc' });
     const musicMetaLookup = useMemo(() => buildMusicMetaLookup(musicMetas), [musicMetas]);
     const songsById = useMemo(() => new Map(getSongOptionsSync().map(song => [Number(song.id), song])), []);
@@ -252,7 +297,7 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
     const [selectedSong, setSelectedSong] = useState(null);
     const [searchDifficulty, setSearchDifficulty] = useState('master');
     const [customVariants, setCustomResult] = useState(null);
-    const customMetaResult = customVariants?.[variant] ?? null;
+    const customMetaResult = customVariants?.[metaVariant] ?? null;
     const searchContainerRef = useRef(null);
     const paginationContainerRef = useRef(null);
     const prevPaginationButtonRef = useRef(null);
@@ -435,7 +480,7 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
         const rows = [...Object.values(customVariants || {}), ...Object.values(batchVariants || {}).flat()];
         return [...new Map(rows.map(row => [`${row.songId}-${row.difficulty}`, {
             key: `${row.songId}-${row.difficulty}`,
-            input: { ...row.calculationInput, skillPush: false, precomputeSkillPush: true },
+            input: { ...row.calculationInput, skillPush: false, precomputeSkillPush: true, precomputeSkillDrop: true },
         }])).values()];
     }, [batchVariants, customVariants]);
     const visibleKeys = [...(customMetaResult ? [`${customMetaResult.songId}-${customMetaResult.difficulty}`] : []),
@@ -446,8 +491,8 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
 
     const customResult = customMetaResult ? { ...customMetaResult,
         ...noteResults[`${customMetaResult.songId}-${customMetaResult.difficulty}`] } : null;
-    const customOpposite = customMetaResult ? { ...customVariants[oppositeVariant],
-        ...noteVariants[`${customMetaResult.songId}-${customMetaResult.difficulty}`]?.[oppositeVariant] } : null;
+    const customAlternates = customMetaResult ? alternatesFor(
+        noteVariants[`${customMetaResult.songId}-${customMetaResult.difficulty}`], customVariants) : null;
 
     const totalPages = sortedBatchResults ? Math.ceil(sortedBatchResults.length / itemsPerPage) : 0;
     const paginationItems = useMemo(
@@ -561,8 +606,11 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
             </div>
 
             <div className="flex flex-col items-center justify-center mt-4 mb-4">
-                <div className="mb-3">
-                    <SkillPushControl checked={skillPush} onChange={value => setSurveyData(prev => ({ ...prev, skillPush: value }))} />
+                <div className="mb-3 skill-push-control-group">
+                    <SkillPushControl checked={skillPush} help={false}
+                        onChange={value => setSurveyData(prev => ({ ...prev, skillPush: value, ...(value ? { skillDrop: false } : {}) }))} />
+                    <SkillPushControl checked={skillDrop} showDropGuide label={t('power.skill_drop')}
+                        onChange={value => setSurveyData(prev => ({ ...prev, skillDrop: value, ...(value ? { skillPush: false } : {}) }))} />
                 </div>
                 <div className="text-[11px] font-bold text-indigo-500 mb-3 animate-pulse-slow">
                     {t('challenge_score.click_guide')}
@@ -677,11 +725,11 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
                                             </div>
                                         </td>
                                         <td className="px-4 py-4 text-center">
-                                            <span className="font-mono text-pink-500 font-black tracking-tight">{customResult.max.toLocaleString()}</span>
-                                            {!customResult.noteCalculated && <div className="text-[10px] text-gray-500">{t(customResult.noteError ? 'power.note_failed_meta' : 'power.note_pending_meta')}</div>}
+                                            <span className="tabular-nums text-pink-500 text-base md:text-xl font-black tracking-tight">{customResult.max.toLocaleString()}</span>
+                                            {!customResult.noteCalculated && <div className="text-[11px] text-gray-500">{t(customResult.noteError ? 'power.note_failed_meta' : 'power.note_pending_meta')}</div>}
                                         </td>
                                         <td className="px-4 py-4 text-center">
-                                            <span className="font-mono text-blue-500 font-bold tracking-tight">{customResult.min.toLocaleString()}</span>
+                                            <span className="tabular-nums text-blue-500 text-base md:text-xl font-bold tracking-tight">{customResult.min.toLocaleString()}</span>
                                         </td>
                                     </tr>
                                 </tbody>
@@ -692,14 +740,14 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
                                     <div className="flex flex-col gap-6 max-w-[calc(100vw-60px)] md:max-w-none mx-auto">
                                         <SkillOrderEditor
                                             result={customResult}
-                                            calculationInput={customResult.calculationInput}
-                                            opposite={customOpposite} oppositeLabel={oppositeLabel}
+                                            calculationInput={customResult.calculationInput} variant={variant}
+                                            alternates={customAlternates}
                                             scoreRows={scoreRows} rowKey="custom-result"
                                         />
 
                                         {/* Skill Coefficients Graph (Horizontal Stacked Bar) */}
                                         <div>
-                                            <h4 className="text-sm font-bold text-gray-700 mb-2">{t('challenge_score.skill_score_ratio')}</h4>
+                                            <SkillRatioHeading songId={customResult.songId} difficulty={customResult.difficulty} />
                                             {(() => {
                                                 const targetCoeffs = customResult.skillCoeffs.slice(0, 5);
                                                 const totalCoeff = targetCoeffs.reduce((a, b) => a + b, 0);
@@ -725,7 +773,7 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
                                                             {segments.map((seg, i) => (
                                                                 <div
                                                                     key={i}
-                                                                    className={`${seg.color} h-full flex items-center justify-center text-white text-[10px] font-bold relative group/segment`}
+                                                                    className={`${seg.color} h-full flex items-center justify-center text-white text-[11px] md:text-xs font-bold relative group/segment`}
                                                                     style={{ width: `${seg.widthPercent}%` }}
                                                                 >
                                                                     <span className="drop-shadow-md">{Math.round(seg.widthPercent)}%</span>
@@ -741,7 +789,7 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
                                                             {segments.map((seg, i) => (
                                                                 <div
                                                                     key={i}
-                                                                    className="text-center text-[10px] text-gray-500 font-medium truncate px-0.5"
+                                                                    className="text-center text-[11px] md:text-xs text-gray-500 font-medium truncate px-0.5"
                                                                     style={{ width: `${seg.widthPercent}%` }}
                                                                 >
                                                                     {seg.label}
@@ -766,7 +814,7 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
                     <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse">
                             <thead>
-                                <tr className="bg-white text-gray-600 text-[10px] md:text-xs uppercase tracking-wider border-b border-gray-200">
+                                <tr className="bg-white text-gray-600 text-[11px] md:text-sm uppercase tracking-wider border-b border-gray-200">
                                     <th className={`challenge-score-search-toggle w-10 md:w-12 px-1 py-2 md:p-4 font-bold cursor-pointer hover:bg-gray-50 hover:text-indigo-600 transition-colors text-center select-none ${isSearchOpen ? 'is-active' : ''}`} onClick={() => setIsSearchOpen(!isSearchOpen)}>
                                         <div className="flex items-center justify-center">
                                             <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -803,8 +851,11 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
                             <tbody className="divide-y divide-gray-100">
                                 {currentItems.map((metaResult) => {
                                     const res = { ...metaResult, ...noteResults[`${metaResult.songId}-${metaResult.difficulty}`] };
-                                    const opposite = noteVariants[`${metaResult.songId}-${metaResult.difficulty}`]?.[oppositeVariant]
-                                        ?? { max: metaResult.alternateMax, min: metaResult.alternateMin };
+                                    // Meta rows carry their own variant plus the squeezed/normal counterpart.
+                                    const own = { max: metaResult.max, min: metaResult.min };
+                                    const counterpart = { max: metaResult.alternateMax, min: metaResult.alternateMin };
+                                    const alternates = alternatesFor(noteVariants[`${metaResult.songId}-${metaResult.difficulty}`],
+                                        metaVariant === 'squeezed' ? { squeezed: own, normal: counterpart } : { normal: own, squeezed: counterpart });
                                     const rowId = `${res.songId}-${res.difficulty}`;
                                     const isExpanded = expandedRow === rowId;
 
@@ -826,7 +877,7 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
                                                         </svg>
                                                     )}
                                                 </td>
-                                                <td className="px-1 py-4 md:p-4 font-bold text-gray-800 group-hover/row:text-pink-600 transition-colors text-xs md:text-base text-center">
+                                                <td className="px-1 py-4 md:p-4 font-bold text-gray-800 group-hover/row:text-pink-600 transition-colors text-sm md:text-lg text-center">
                                                     <div className="flex items-center justify-center gap-1 md:gap-2">
                                                         {res.songName}
                                                         {res.mv === 3 && (
@@ -868,15 +919,15 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
                                                 </td>
                                                 <td className="px-1 py-4 md:p-4 text-center">
                                                     <div className="flex flex-col items-center">
-                                                        <span className="font-mono text-pink-500 text-sm md:text-base font-black tracking-tight group-hover/row:text-pink-600 transition-colors">
+                                                        <span className="tabular-nums text-pink-500 text-base md:text-xl font-black tracking-tight group-hover/row:text-pink-600 transition-colors">
                                                             {res.max.toLocaleString()}
                                                         </span>
-                                                        {!res.noteCalculated && <span className="text-[10px] text-gray-500">{t(res.noteError ? 'power.note_failed_meta' : 'power.note_pending_meta')}</span>}
+                                                        {!res.noteCalculated && <span className="text-[11px] text-gray-500">{t(res.noteError ? 'power.note_failed_meta' : 'power.note_pending_meta')}</span>}
                                                     </div>
                                                 </td>
                                                 <td className="px-1 py-4 md:p-4 text-center">
                                                     <div className="flex flex-col items-center">
-                                                        <span className="font-mono text-blue-500 text-sm md:text-base font-bold tracking-tight group-hover/row:text-blue-600 transition-colors">
+                                                        <span className="tabular-nums text-blue-500 text-base md:text-xl font-bold tracking-tight group-hover/row:text-blue-600 transition-colors">
                                                             {res.min.toLocaleString()}
                                                         </span>
                                                     </div>
@@ -889,14 +940,14 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
                                                             {/* Optimal Skill Order */}
                                                             <SkillOrderEditor
                                                                 result={res}
-                                                                calculationInput={res.calculationInput}
-                                                                opposite={opposite} oppositeLabel={oppositeLabel}
+                                                                calculationInput={res.calculationInput} variant={variant}
+                                                                alternates={alternates}
                                                                 scoreRows={scoreRows} rowKey={rowId}
                                                             />
 
                                                             {/* Skill Coefficients Graph (Horizontal Stacked Bar) */}
                                                             <div>
-                                                                <h4 className="text-sm font-bold text-gray-700 mb-2">{t('challenge_score.skill_score_ratio')}</h4>
+                                                                <SkillRatioHeading songId={res.songId} difficulty={res.difficulty} />
                                                                 {(() => {
                                                                     const targetCoeffs = res.skillCoeffs.slice(0, 5);
                                                                     const totalCoeff = targetCoeffs.reduce((a, b) => a + b, 0);
@@ -922,7 +973,7 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
                                                                                 {segments.map((seg, i) => (
                                                                                     <div
                                                                                         key={i}
-                                                                                        className={`${seg.color} h-full flex items-center justify-center text-white text-[10px] font-bold relative group/segment`}
+                                                                                        className={`${seg.color} h-full flex items-center justify-center text-white text-[11px] md:text-xs font-bold relative group/segment`}
                                                                                         style={{ width: `${seg.widthPercent}%` }}
                                                                                     >
                                                                                         <span className="drop-shadow-md">{Math.round(seg.widthPercent)}%</span>
@@ -938,7 +989,7 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
                                                                                 {segments.map((seg, i) => (
                                                                                     <div
                                                                                         key={i}
-                                                                                        className="text-center text-[10px] text-gray-500 font-medium truncate px-0.5"
+                                                                                        className="text-center text-[11px] md:text-xs text-gray-500 font-medium truncate px-0.5"
                                                                                         style={{ width: `${seg.widthPercent}%` }}
                                                                                     >
                                                                                         {seg.label}

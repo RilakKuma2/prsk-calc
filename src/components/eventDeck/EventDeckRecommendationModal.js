@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from '../../contexts/LanguageContext';
+import { numberLocale, useEventDeckText } from './i18n';
 import useModalAccessibility from '../../hooks/useModalAccessibility';
 import { loadRecognitionState } from '../../utils/recognitionImport';
 import { hasImportedCardInfo, loadDeckRecommendationInput, recommendationControls, recommendationSettings, simulatorAreaFromRecommendation, simulatorEventFromRecommendation } from '../../utils/deckRecommendation';
@@ -22,11 +23,12 @@ import './compat.css';
 const NUMBER_FIELDS = [['externalSkill', '다른 멤버 내부치 %', 0, 1000, 1], ['externalPower', '다른 멤버 종합력', 1, 1000000, 1000]];
 const RECOMMENDATION_LABELS = { points: '최고 효율', featured: '인선 위주', internal: '내부치 우선', leaderSkill: '리더 스킬 · 이벤포 우선', unit: '유닛 통일', mastery: '고마랭 비인선', power: '종합력 우선' };
 const AREA_FIELDS = ['areaOverrides', 'gateLevels', 'characterRanks', 'nuiOverrides', 'titlePower', 'commonBonus', 'multiUnitBonus', 'useStoredAreas'];
-const format = value => Math.round(value).toLocaleString('ko-KR');
 const EMPTY_CARDS = [];
 
 export default function EventDeckRecommendationModal({ request, onClose, onApply, onAreaChange, onSupportBonusChange, missingInputs: suppliedMissing }) {
     const { t } = useTranslation();
+    const { tr, language } = useEventDeckText();
+    const format = value => Math.round(value).toLocaleString(numberLocale(language));
     const importRequired = !hasImportedCardInfo(request.collection);
     const [view, setView] = useState('results');
     const [overrides, setOverridesState] = useState(() => ({ ...recommendationSettings(request.areaSettings),
@@ -122,46 +124,46 @@ export default function EventDeckRecommendationModal({ request, onClose, onApply
     return createPortal(<div style={viewportStyle} className="calculator-event-deck"><div style={antiZoomStyle} className="event-deck-overlay" onClick={e => { if (e.target === e.currentTarget)
         onClose(); }}>
         <section className="event-deck-dialog" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="event-deck-title" tabIndex={-1}>
-            <header className="event-deck-header"><div className="event-deck-header-content"><div className="event-deck-heading-row"><h2 id="event-deck-title">{view === 'excluded' ? '미육성 카드' : view === 'areaBatch' ? '에어리어 일괄 적용' : view === 'settings' ? '에어리어' : '이벤트 최적덱'}</h2>
-                {view === 'results' && missingInputs.length > 0 && <div className="event-deck-missing" role="status" aria-label="미입력 항목">
-                    {missingInputs.map((label) => <span key={label} className="event-deck-missing-item">{label}</span>)}<span>미입력</span>
+            <header className="event-deck-header"><div className="event-deck-header-content"><div className="event-deck-heading-row"><h2 id="event-deck-title">{tr(view === 'excluded' ? '미육성 카드' : view === 'areaBatch' ? '에어리어 일괄 적용' : view === 'settings' ? '에어리어' : '이벤트 최적덱')}</h2>
+                {view === 'results' && missingInputs.length > 0 && <div className="event-deck-missing" role="status" aria-label={tr('미입력 항목')}>
+                    {missingInputs.map((label) => <span key={label} className="event-deck-missing-item">{tr(label)}</span>)}<span>{tr('미입력')}</span>
                 </div>}</div>
                 </div><FloatingModalCloseButton ref={closeRef} onClick={onClose}/></header>
             <div className="event-deck-body">
-                {view !== 'results' && <ToolbarButton onClick={() => setView(view === 'areaBatch' ? 'settings' : 'results')}>{view === 'areaBatch' ? '← 에어리어' : '← 추천덱'}</ToolbarButton>}
+                {view !== 'results' && <ToolbarButton onClick={() => setView(view === 'areaBatch' ? 'settings' : 'results')}>{tr(view === 'areaBatch' ? '← 에어리어' : '← 추천덱')}</ToolbarButton>}
                 {view === 'areaBatch' ? <EventDeckAreaBatch settings={settings} effects={account?.area.effects || {}} onApply={(update) => { setOverrides(update); setView('settings'); }}/> : view === 'settings' ? <>
                     <EventDeckAreaSettings settings={settings} effects={account?.area.effects || {}} nui={nui} onChange={setOverrides} onImport={() => setRecognitionOpen('area')} onBatch={() => setView('areaBatch')}/>
                     <div className="event-deck-settings">{NUMBER_FIELDS.map(([key, label, min, max, step]) => <label key={key}>
-                        <span>{label}</span><input type="number" inputMode="decimal" min={min} max={max} step={step} value={settings[key]} onChange={e => setOverrides((old) => ({ ...old, [key]: Math.max(Number(min), Math.min(Number(max), Number(e.target.value) || 0)) }))}/></label>)}</div>
-                    <ToolbarButton onClick={() => setOverrides((old) => ({ ...resolveEventDeckControls(old), excludedCardIds: old.excludedCardIds }))}>기본값으로</ToolbarButton>
+                        <span>{tr(label)}</span><input type="number" inputMode="decimal" min={min} max={max} step={step} value={settings[key]} onChange={e => setOverrides((old) => ({ ...old, [key]: Math.max(Number(min), Math.min(Number(max), Number(e.target.value) || 0)) }))}/></label>)}</div>
+                    <ToolbarButton onClick={() => setOverrides((old) => ({ ...resolveEventDeckControls(old), excludedCardIds: old.excludedCardIds }))}>{tr('기본값으로')}</ToolbarButton>
                 </> : view === 'excluded' ? <EventDeckExcludedCards cards={owned} collection={collection.value} excludedCardIds={excludedCardIds} onToggle={toggleExcluded} popupContainer={dialogRef}/> : <>
                     <EventDeckControls controls={controls} supportBonus={settings.supportBonus} event={event} masters={master?.masters} available={availableCharacters} popupContainer={dialogRef} onChange={setOverrides}/>
-                    <div className="event-deck-caption"><span>멀티 엔비 5불. 캔버스 제작 기준</span><div className="event-deck-actions">
-                        <ToolbarButton className="event-deck-import-button" appearance="solid" aria-haspopup="dialog" aria-controls="recognition-import-dialog" onClick={() => setRecognitionOpen('card')}>인겜 계정정보 불러오기</ToolbarButton>
-                        <ToolbarButton onClick={() => setView('excluded')}>미육성 카드{owned.length > eligibleOwned.length ? ` ${owned.length - eligibleOwned.length}` : ''}</ToolbarButton>
-                        <ToolbarButton onClick={() => setView('settings')}>에어리어</ToolbarButton></div></div>
-                    <p className="event-deck-guide">내부치/종합력 위주 덱은 최고효율 대비 95% 이상만</p>
+                    <div className="event-deck-caption"><span>{tr('멀티 엔비 5불. 캔버스 제작 기준')}</span><div className="event-deck-actions">
+                        <ToolbarButton className="event-deck-import-button" appearance="solid" aria-haspopup="dialog" aria-controls="recognition-import-dialog" onClick={() => setRecognitionOpen('card')}>{tr('인겜 계정정보 불러오기')}</ToolbarButton>
+                        <ToolbarButton onClick={() => setView('excluded')}>{tr('미육성 카드')}{owned.length > eligibleOwned.length ? ` ${owned.length - eligibleOwned.length}` : ''}</ToolbarButton>
+                        <ToolbarButton onClick={() => setView('settings')}>{tr('에어리어')}</ToolbarButton></div></div>
+                    <p className="event-deck-guide">{tr('내부치/종합력 위주 덱은 최고효율 대비 95% 이상만')}</p>
                     {dataError && <p className="event-deck-note" role="alert">{dataError}</p>}
                     {importRequired ? <div className="event-deck-empty" role="alert"><p>{t('support.recommend_import_required')}</p></div>
-                : collection.status === 'conflict' ? <div className="event-deck-empty"><p>보유 정보의 다른 값을 먼저 확인해주세요.</p><ToolbarButton onClick={onClose}>닫기</ToolbarButton></div>
-                : error || collection.status === 'error' || (dataError && !master) ? <div className="event-deck-empty" role="alert"><p>{error || '저장된 정보를 불러오지 못했어요.'}</p><ToolbarButton onClick={retryAll}>다시 시도</ToolbarButton></div>
-                    : !result ? <div className="event-deck-empty" role="status"><LoadingSpinner /><p>{stage}</p></div>
-                        : result.decks.length === 0 ? <p className="event-deck-note">추천할 수 있는 보유 카드가 부족해요.</p> : <div className="event-deck-results">{result.decks.map((deck, index) => <article key={deck.recommendationId || deck.key} className="event-deck-result">
-                            <div className="event-deck-result-heading"><strong className="event-deck-result-title">{deck.reasons?.length ? deck.reasons.map((reason) => RECOMMENDATION_LABELS[reason]).join(' · ') : `추천 ${index + 1}`}</strong><ToolbarButton onClick={() => applyDeck(deck)}>적용</ToolbarButton></div>
+                : collection.status === 'conflict' ? <div className="event-deck-empty"><p>{tr('보유 정보의 다른 값을 먼저 확인해주세요.')}</p><ToolbarButton onClick={onClose}>{tr('닫기')}</ToolbarButton></div>
+                : error || collection.status === 'error' || (dataError && !master) ? <div className="event-deck-empty" role="alert"><p>{tr(error || '저장된 정보를 불러오지 못했어요.')}</p><ToolbarButton onClick={retryAll}>{tr('다시 시도')}</ToolbarButton></div>
+                    : !result ? <div className="event-deck-empty" role="status"><LoadingSpinner /><p>{tr(stage)}</p></div>
+                        : result.decks.length === 0 ? <p className="event-deck-note">{tr('추천할 수 있는 보유 카드가 부족해요.')}</p> : <div className="event-deck-results">{result.decks.map((deck, index) => <article key={deck.recommendationId || deck.key} className="event-deck-result">
+                            <div className="event-deck-result-heading"><strong className="event-deck-result-title">{deck.reasons?.length ? deck.reasons.map((reason) => tr(RECOMMENDATION_LABELS[reason])).join(' · ') : tr('추천 {n}', { n: index + 1 })}</strong><ToolbarButton onClick={() => applyDeck(deck)}>{tr('적용')}</ToolbarButton></div>
                             <div className="event-deck-line">
                             <div className="event-deck-members">{deck.members.map((member, slot) => {
                                     const card = cardsById.get(Number(member.cardId));
                                     return <div key={member.cardId}>
                                     <div className="event-deck-member-image"><CardThumbnail card={card} characterId={cardCharacterId(card)} size="100%" disableHover masterRank={member.masterRank} skillLevel={member.skillLevel}/></div>
-                                    {slot < 2 && <span>{slot === 0 ? '리더' : '서브'}</span>}
+                                    {slot < 2 && <span>{tr(slot === 0 ? '리더' : '서브')}</span>}
                                 </div>;
                                 })}</div>
                             <div className="event-deck-points"><strong>{format(deck.points)}<small> pt</small></strong>
-                                {result.isWorldLink ? <span className="event-deck-shop-points">상점 {format(deck.shopPoints)}pt</span> : <span>5불 이벤트 점수</span>}</div>
+                                {result.isWorldLink ? <span className="event-deck-shop-points">{tr('상점 {points}pt', { points: format(deck.shopPoints) })}</span> : <span>{tr('5불 이벤트 점수')}</span>}</div>
                             </div>
-                            <div className="event-deck-numbers"><strong className="event-deck-power" aria-label={`종합력 ${format(deck.power)}`}>{format(deck.power)}</strong><span className="event-deck-stat-divider">/</span>
-                                <strong className="event-deck-bonus" aria-label={`이벤트 보너스 ${Number(deck.bonus.toFixed(1))}%`}>{Number(deck.bonus.toFixed(1))}%</strong>
-                                <span className="event-deck-internal">내부치 <strong>{Number(deck.internal.toFixed(1))}%</strong></span>{deck.reasons?.includes('leaderSkill') && <span>리더 스킬 <strong>{deck.leaderSkill}%</strong></span>}</div>
+                            <div className="event-deck-numbers"><strong className="event-deck-power" aria-label={tr('종합력 {value}', { value: format(deck.power) })}>{format(deck.power)}</strong><span className="event-deck-stat-divider">/</span>
+                                <strong className="event-deck-bonus" aria-label={tr('이벤트 보너스 {value}%', { value: Number(deck.bonus.toFixed(1)) })}>{Number(deck.bonus.toFixed(1))}%</strong>
+                                <span className="event-deck-internal">{tr('내부치')} <strong>{Number(deck.internal.toFixed(1))}%</strong></span>{deck.reasons?.includes('leaderSkill') && <span>{tr('리더 스킬')} <strong>{deck.leaderSkill}%</strong></span>}</div>
                         </article>)}</div>}
                 </>}
             </div>

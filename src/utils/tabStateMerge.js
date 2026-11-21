@@ -50,7 +50,7 @@ export function meaningfulSurveyFields(data = {}) {
 const tabData = (data, tab) => Object.fromEntries(Object.entries(data).filter(([key]) => key !== SURVEY_TAB_TIMES && surveyTab(key) === tab
   && !(tab === 'challenge' && record(data.challengeProfiles) && CHALLENGE_PROFILE_FIELDS.includes(key))));
 const inputPayload = value => record(value) ? Object.fromEntries(Object.entries(value)
-  .filter(([key]) => !controls.has(key) && !['pass', 'skillPush'].includes(key)).map(([key, child]) => [key, inputPayload(child)])) : value;
+  .filter(([key]) => !controls.has(key) && !['pass', 'skillPush', 'skillDrop'].includes(key)).map(([key, child]) => [key, inputPayload(child)])) : value;
 const tabFilled = (data, tab) => filled(inputPayload(tabData(data, tab)));
 
 export function stampSurveyTabs(previous, next, now = Date.now()) {

@@ -22,6 +22,7 @@ import {
     writeJsonStorage,
     writeStorageItem,
 } from '../utils/safeStorage';
+import { localizedLabel, uiText } from '../utils/uiText';
 
 const SLOT_COUNT = 25;
 const MAIN_DECK_SLOT_COUNT = 5;
@@ -39,7 +40,7 @@ const MAIN_DECK_RARITY_MAP = MAIN_DECK_RARITY_OPTIONS.reduce((acc, option) => {
     acc[option.key] = option;
     return acc;
 }, {
-    '': { key: '', label: '비움', typeBonus: 0, masterRankBonus: [0, 0, 0, 0, 0, 0], canPickup: false }
+    '': localizedLabel({ key: '', typeBonus: 0, masterRankBonus: [0, 0, 0, 0, 0, 0], canPickup: false }, '비움')
 });
 
 const createEmptySlots = () => (
@@ -152,7 +153,7 @@ const getMainDeckPreviewRarity = (rarityKey) => {
     return rarityKey ? 4 : 0;
 };
 
-const MainDeckPreviewCard = ({ rarityKey, masterRank = 0, previewCharId = 21, card = null, skillText = 'SLV.4', emptyText = '비움' }) => {
+const MainDeckPreviewCard = ({ rarityKey, masterRank = 0, previewCharId = 21, card = null, skillText = 'SLV.4', emptyText = uiText('비움') }) => {
     const publicUrl = process.env.PUBLIC_URL || '';
     const rarity = getMainDeckPreviewRarity(rarityKey);
     const isBirthday = rarityKey === 'birthday';
@@ -171,7 +172,7 @@ const MainDeckPreviewCard = ({ rarityKey, masterRank = 0, previewCharId = 21, ca
             <img
                 className="support-card-face"
                 src={faceUrl}
-                alt="메인덱 미리보기"
+                alt={uiText('메인덱 미리보기')}
                 loading="lazy"
                 onError={(e) => {
                     // Fallback to 1-star face if something fails
@@ -399,7 +400,7 @@ const SupportDeckTab = () => {
                 if (isMounted) setCards(Array.isArray(data) ? data : []);
             } catch (error) {
                 console.error('Failed to load support cards', error);
-                if (isMounted) setCardsError('카드 목록을 불러오지 못했습니다.');
+                if (isMounted) setCardsError(uiText('카드 목록을 불러오지 못했습니다.'));
             } finally {
                 if (isMounted) setCardsLoading(false);
             }

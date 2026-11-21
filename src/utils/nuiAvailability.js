@@ -1,3 +1,4 @@
+import { uiText } from './uiText';
 const jpNames = ['一歌','咲希','穂波','志歩','みのり','遥','愛莉','雫','こはね','杏','彰人','冬弥','司','えむ','寧々','類','奏','まふゆ','絵名','瑞希','ミク','リン','レン','ルカ','MEIKO','KAITO'];
 
 // Fixture rows have no release timestamp. A set's original release comes from
@@ -9,7 +10,7 @@ export function buildNuiReleases({ passes, periods, characters }) {
     const releases = new Map();
     for (const pass of passes) {
         const releaseAt = Number(periodById.get(pass.liveMissionPeriodId)?.startAt);
-        if (!(releaseAt > 0)) throw new Error('누이구루미 미션 패스 출시일이 없습니다.');
+        if (!(releaseAt > 0)) throw new Error(uiText(uiText('누이구루미 미션 패스 출시일이 없습니다.')));
         for (const reward of characters.filter(row => row.groupId === pass.mysekaiLiveMissionRewardGameCharacterGroupId)) {
             const characterId = jpNames.findIndex(name => reward.name?.includes(`${name}のぬいぐるみ`)) + 1;
             if (!characterId) continue;

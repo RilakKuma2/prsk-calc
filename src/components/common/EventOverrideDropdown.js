@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useTranslation } from '../../contexts/LanguageContext';
+import { useUiText } from '../../utils/uiText';
 
 const EventOverrideDropdown = ({ value, options, onChange, assetPath, iconOnly = false, extraOptions = [], autoOption = null }) => {
     const { t } = useTranslation();
+    const tx = useUiText();
     const [isOpen, setIsOpen] = useState(false);
     const containerRef = useRef(null);
     const allOptions = [...options, ...extraOptions];
@@ -37,14 +39,14 @@ const EventOverrideDropdown = ({ value, options, onChange, assetPath, iconOnly =
                     {displayOption?.file ? (
                         <img
                             src={`${process.env.PUBLIC_URL}/assets/event/${assetPath}/${displayOption.file}`}
-                            alt={displayOption.label}
+                            alt={tx(displayOption.label)}
                             className={`${iconOnly ? 'h-6 w-7' : 'h-5 w-5'} shrink-0 object-contain`}
                         />
                     ) : (
-                        <span className="truncate text-sm font-bold text-gray-700">{displayOption?.label || (t('support.auto') || '자동')}</span>
+                        <span className="truncate text-sm font-bold text-gray-700">{tx(displayOption?.label) || t('support.auto')}</span>
                     )}
                     {displayOption?.file && (
-                        <span className="truncate text-sm font-bold text-gray-700">{displayOption.label}</span>
+                        <span className="truncate text-sm font-bold text-gray-700">{tx(displayOption.label)}</span>
                     )}
                     {isAutoSelected && displayOption && (
                         <span className="shrink-0 text-[10px] font-bold text-gray-400">({t('support.auto') || '자동'})</span>
@@ -71,18 +73,18 @@ const EventOverrideDropdown = ({ value, options, onChange, assetPath, iconOnly =
                                 type="button"
                                 onClick={() => handleSelect(option.key)}
                                 className={`${iconOnly ? 'flex h-9 items-center justify-center rounded-md px-1 text-xs' : 'flex w-full items-center gap-2 px-2.5 py-2 text-left text-sm'} font-bold transition-colors ${value === option.key ? 'bg-indigo-50 text-indigo-700' : 'text-gray-700 hover:bg-gray-50'}`}
-                                title={option.label}
+                                title={tx(option.label)}
                             >
                                 {option.file ? (
                                     <img
                                         src={`${process.env.PUBLIC_URL}/assets/event/${assetPath}/${option.file}`}
-                                        alt={option.label}
+                                        alt={tx(option.label)}
                                         className={`${iconOnly ? 'h-6 w-8' : 'h-5 w-5'} object-contain`}
                                     />
                                 ) : (
-                                    option.label
+                                    tx(option.label)
                                 )}
-                                {!iconOnly && option.file && option.label}
+                                {!iconOnly && option.file && tx(option.label)}
                             </button>
                         ))}
                     </div>

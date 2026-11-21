@@ -52,7 +52,7 @@ const SupportCardPickerModal = ({
     const shouldWrap = isMain && !isScrolled;
 
     // Prioritize attribute-matching cards when not in manual mode and event attr is set (non-WL)
-    const priorityAttr = (!isManualEvent && eventOverride?.attr && eventOverride.attr !== 'wl')
+    const priorityAttr = (!isManualEvent && eventOverride?.attr && !['wl', 'memories'].includes(eventOverride.attr))
         ? eventOverride.attr.toLowerCase()
         : null;
 

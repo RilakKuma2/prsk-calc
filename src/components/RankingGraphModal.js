@@ -5,6 +5,7 @@ import useModalAccessibility from '../hooks/useModalAccessibility';
 import { useServer } from '../contexts/ServerContext';
 import { KOREAN_RANKING_RANKS } from '../config/servers';
 import { fetchKoreanGraphData } from '../utils/koreanRanking';
+import { useUiText } from '../utils/uiText';
 
 
 // Standard ranks supported by the data source
@@ -33,6 +34,8 @@ const getAdjacentRanks = (targetRank, isKorean = false) => {
 
 const RankingGraphModal = ({ isOpen, onClose, rank, t, selectedChapter }) => {
     const { isKorean } = useServer();
+    const tx = useUiText();
+    const L = { rank: tx('랭킹'), left: tx('남은시간'), ep: tx('이벤포'), range: tx('예측범위') };
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const contentRef = useRef(null);
@@ -609,20 +612,20 @@ const RankingGraphModal = ({ isOpen, onClose, rank, t, selectedChapter }) => {
                     }),
 
                 Plot.tip(
-                    filteredData.map(d => ({ ...d, "랭킹": d.b })),
+                    filteredData.map(d => ({ ...d, [L.rank]: d.b })),
                     Plot.pointer({
                         filter: e => e.t === "r",
                         x: "tfe",
                         y: "ep",
                         channels: {
-                            "랭킹": { value: "랭킹", scale: "color" },
-                            "남은시간": "tfe",
-                            "이벤포": "ep"
+                            [L.rank]: { value: L.rank, scale: "color" },
+                            [L.left]: "tfe",
+                            [L.ep]: "ep"
                         },
                         format: {
-                            "랭킹": d => `${d}위`,
-                            "남은시간": d => d.toFixed(1),
-                            "이벤포": d => Math.round(d).toLocaleString(),
+                            [L.rank]: d => tx('{n}위', { n: d }),
+                            [L.left]: d => d.toFixed(1),
+                            [L.ep]: d => Math.round(d).toLocaleString(),
                             x: false,
                             y: false,
                             stroke: false,
@@ -639,14 +642,14 @@ const RankingGraphModal = ({ isOpen, onClose, rank, t, selectedChapter }) => {
                         x: "tfe",
                         y: "ep",
                         channels: {
-                            "랭킹": e => `${e.b}위 (예측)`,
-                            "남은시간": "tfe",
-                            "예측범위": e => `${formatDecimalMan(e.l)}~\n${formatDecimalMan(e.u)}`
+                            [L.rank]: e => tx('{n}위 (예측)', { n: e.b }),
+                            [L.left]: "tfe",
+                            [L.range]: e => `${formatDecimalMan(e.l)}~\n${formatDecimalMan(e.u)}`
                         },
                         format: {
-                            "랭킹": true,
-                            "남은시간": d => d.toFixed(1),
-                            "예측범위": true,
+                            [L.rank]: true,
+                            [L.left]: d => d.toFixed(1),
+                            [L.range]: true,
                             x: false,
                             y: false,
                             stroke: false,

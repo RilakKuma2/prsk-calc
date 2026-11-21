@@ -25,9 +25,17 @@ function calculatePickupProbability(pickupProbability, pickupCount, attemptCount
     return result;
 }
 
-function numberToKorean(number) {
+// 큰 수를 가장 큰 단위 하나로 줄여 쓴다(1만, 3억). 영어는 1K·3M·2B·1T 단위다.
+const UNIT_WORDS = { ko: ['', '만', '억', '조', '경', '해', '자', '양'], ja: ['', '万', '億', '兆', '京', '垓', '𥝱', '穣'] };
+function numberToKorean(number, language = 'ko') {
+    if (language === 'en') {
+        const value = Math.max(0, number);
+        const units = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']];
+        const found = units.find(([size]) => value >= size);
+        return found ? `${Math.floor(value / found[0])}${found[1]}` : String(Math.floor(value));
+    }
     var inputNumber = number < 0 ? false : number;
-    var unitWords = ['', '만', '억', '조', '경', '해', '자', '양'];
+    var unitWords = UNIT_WORDS[language] || UNIT_WORDS.ko;
     var splitUnit = 10000;
     var splitCount = unitWords.length;
     var resultString = '';
@@ -45,7 +53,7 @@ function numberToKorean(number) {
 }
 
 const GachaProbability = ({ surveyData, setSurveyData }) => {
-    const { t } = useTranslation();
+    const { t, language } = useTranslation();
     const { resolvedTheme } = useTheme();
 
     // State for inputs
@@ -107,7 +115,7 @@ const GachaProbability = ({ surveyData, setSurveyData }) => {
 
                 if (probability < 0.01 && probability > 0) {
                     let proba2 = 1 / probability * 100;
-                    let numberText = numberToKorean(proba2);
+                    let numberText = numberToKorean(proba2, language);
 
                     newResultHtml.push({
                         type: 'fraction',

@@ -15,17 +15,18 @@
     "sekai-calculator": "0.17.10"
   },
   "scripts": {
-    "sync:recognition": "node scripts/update-recognition.mjs",
-    "prestart": "npm run sync:recognition",
-    "prebuild": "npm run sync:recognition",
-    "start": "vite",
-    "build": "REACT_APP_BUILD_ID=$(node -p \"Date.now()\") vite build",
-    "preview": "vite preview",
-    "test": "vitest run",
-    "predeploy": "npm run clean && npm run build",
-    "deploy": "node scripts/deploy-pages.mjs",
+    "sync:recognition": "bun scripts/update-recognition.mjs",
+    "prestart": "bun run sync:recognition",
+    "prebuild": "bun run sync:recognition",
+    "start": "bun --bun vite",
+    "dev": "bun run start",
+    "build": "REACT_APP_BUILD_ID=$(bun -p \"Date.now()\") bun --bun vite build",
+    "preview": "bun --bun vite preview",
+    "test": "bun --bun vitest run",
+    "predeploy": "bun run clean && bun run build",
+    "deploy": "bun scripts/deploy-pages.mjs",
     "clean": "rm -rf build",
-    "sync:music-metas": "node scripts/update-music-metas.mjs"
+    "sync:music-metas": "bun scripts/update-music-metas.mjs"
   },
   "browserslist": {
     "production": [
@@ -46,5 +47,6 @@
     "tailwindcss": "^3.4.19",
     "vite": "^8.3.8",
     "vitest": "^4.1.12"
-  }
+  },
+  "packageManager": "bun@1.4.4"
 }

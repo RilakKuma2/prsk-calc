@@ -4,6 +4,7 @@ import { advanceChallenge, cardReleaseAt, challengeChangeDates, challengePoints,
 import { characterMapping } from './characterMapping.js';
 import { nuiStatsAt } from './nuiAvailability.js';
 import { readChallengeBaseline } from './challengeBaseline.js';
+import { uiText } from './uiText';
 
 // Wall-clock time within an unchanged game day cannot change the result. Keep
 // actual release boundaries so returning after a same-day release still updates it.
@@ -75,7 +76,7 @@ export async function calculateChallengeHistory({ cards, rawCards, stages, metas
             const cardsAt = Math.min(now, lastCardDate + DAY_MS - 1);
             const eligible = charCards.filter(c => cardReleaseAt(c) <= cardsAt);
             const { common, autoMetas, at } = context;
-            if (!autoMetas.viva && !autoMetas.gunjo && !autoMetas.polar) throw new Error('해당 날짜의 챌린지 메타데이터가 없습니다.');
+            if (!autoMetas.viva && !autoMetas.gunjo && !autoMetas.polar) throw new Error(uiText('해당 날짜의 챌린지 메타데이터가 없습니다.'));
             context.nuiStats ??= nuiStatsAt(nuiReleases, at);
             const inputs = { data: eligible, characterNames: [name], autoMetas,
                 commonAreaBonus: common.bonus, commonMultiUnitBonus: common.multiUnitBonus, nuiStats: context.nuiStats };
@@ -85,7 +86,7 @@ export async function calculateChallengeHistory({ cards, rawCards, stages, metas
                 preparedDate = lastCardDate;
             }
             const deck = saved || evaluateChallengeDecks(prepared, inputs)[0];
-            if (!deck || deck.envyScore <= 0) throw new Error(`${name}의 당시 이론덱을 계산하지 못했습니다.`);
+            if (!deck || deck.envyScore <= 0) throw new Error(uiText('{name}의 당시 이론덱을 계산하지 못했습니다.', { name }));
             await onDeckCalculated?.({ characterId: charId, date: gameDate(dates[i]), inputs, deck, cached: Boolean(saved) });
             const until = i + 1 < dates.length ? dates[i + 1] - 1 : now;
             const days = gameDay(until) - gameDay(dates[i]) + 1;

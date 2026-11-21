@@ -58,7 +58,7 @@ const SupportCardThumbnail = ({
         return (
             <div className={`support-card-thumb empty ${compact ? 'compact' : ''} ${picker ? 'picker' : ''}`}>
                 <div className="support-card-placeholder">
-                    {compact ? '+' : '비어있음'}
+                    {compact ? '+' : t('support.empty')}
                 </div>
             </div>
         );

@@ -14,6 +14,7 @@ import {
   removeStorageItem,
   writeJsonStorage,
 } from '../utils/safeStorage';
+import { uiText } from '../utils/uiText';
 
 const isPlainObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
@@ -624,7 +625,7 @@ const EventShopSimulator = ({
     return () => observer.disconnect();
   }, []);
 
-  const incomeSource = getEventLiveSource(surveyData).label;
+  const incomeSource = uiText(getEventLiveSource(surveyData).label);
   const localCurrentFireOption = surveyData.fires2 && surveyData.fires2 !== 'none' ? surveyData.fires2 : surveyData.firea || currentFireOption || '25';
   const setLocalCurrentFireOption = value => setSurveyData(prev => ({ ...prev, firea: value, fires2: 'none' }));
   const liveEstimate = useEventLiveEstimate(surveyData, localCurrentFireOption);

@@ -7,6 +7,7 @@ export function noteInput(input) {
         ...Object.fromEntries(['skillLeader', 'skillMember2', 'skillMember3', 'skillMember4', 'skillMember5'].map(key => [key, Number(input[key])])),
         skillPush: input.precomputeSkillPush ? false : input.skillPush === true,
         precomputeSkillPush: input.precomputeSkillPush === true,
+        precomputeSkillDrop: input.precomputeSkillDrop === true,
         skillFeverDelayMs: Math.max(0, Math.min(30000, Number(input.skillFeverDelayMs) || 0)),
         ...(input.orderedSkills ? { orderedSkills: input.orderedSkills.map(Number) } : {}) };
 }

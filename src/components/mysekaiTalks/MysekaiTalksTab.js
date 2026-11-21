@@ -42,6 +42,7 @@ import {
 } from '../../utils/safeStorage';
 import useModalAccessibility from '../../hooks/useModalAccessibility';
 import AccountImportButton from '../recognition/AccountImportButton';
+import { createVoiceAudio, warmVoiceDecoder } from '../../utils/hcaVoice';
 
 const storage = createMysekaiStorageAdapter();
 
@@ -366,7 +367,7 @@ export const MysekaiTalksView = ({
       return;
     }
     stopAudio();
-    const audio = new Audio(getTalkVoiceUrl(lua, voiceName));
+    const audio = createVoiceAudio(getTalkVoiceUrl(lua, voiceName));
     audioRef.current = audio;
     setPlayingVoiceName(voiceName);
     audio.onended = stopAudio;
@@ -379,6 +380,11 @@ export const MysekaiTalksView = ({
       }, 1_000);
     });
   }, [canViewDialogues, playingVoiceName, stopAudio]);
+
+  // Talk voices are .hca clips: once a dialogue is shown, the decoder is fetched quietly.
+  useEffect(() => {
+    if (canViewDialogues && ((selectedTalk && !dialogueLoading) || (otherTalkLines.length && !otherTalkLoading))) warmVoiceDecoder();
+  }, [canViewDialogues, selectedTalk, dialogueLoading, otherTalkLines, otherTalkLoading]);
 
   const closeDialogue = useCallback(() => {
     dialogueAbortRef.current?.abort();

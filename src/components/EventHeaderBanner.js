@@ -6,6 +6,7 @@ import { useServer } from '../contexts/ServerContext';
 import { getServerConfig } from '../config/servers';
 import './EventHeaderBanner.css';
 import { getBannerRevealTime } from '../utils/eventTiming';
+import { translateUiText } from '../utils/uiText';
 
 export { getBannerRevealTime };
 
@@ -210,7 +211,7 @@ export default function EventHeaderBanner({ onBannerClick, weatherControl = null
                             role={onBannerClick ? 'button' : undefined}
                             tabIndex={onBannerClick ? 0 : undefined}
                             onKeyDown={onBannerClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') onBannerClick(); } : undefined}
-                            title={onBannerClick ? (language === 'ja' ? 'イベントスケジュールを見る' : '이벤트 일정 달력 보기') : undefined}
+                            title={onBannerClick ? translateUiText(language, '이벤트 일정 달력 보기') : undefined}
                         />
                     </div>
 

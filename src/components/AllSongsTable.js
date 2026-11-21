@@ -5,6 +5,39 @@ import { LiveType, EventCalculator, EventType } from 'sekai-calculator';
 import { useTranslation } from '../contexts/LanguageContext';
 import { getAutoEventPointMultiplier, getEventPointMultiplier } from '../utils/autoEnergy';
 import { isAutoSongExcluded, keepBestAutoSongPerWholeSecond } from '../utils/autoSongSelection';
+import { readStorageItem, writeStorageItem } from '../utils/safeStorage';
+import { useUiText } from '../utils/uiText';
+
+// 솔로 시속 전용: 곡 길이에 더하는 로딩·결과 화면 시간(초).
+const SOLO_PLAY_EXTRA_SECONDS = 27;
+// 예전 기본값(17)이 저장된 경우 새 기본값으로 바꾼다.
+const SOLO_PLAY_EXTRA_SECONDS_LEGACY_DEFAULT = '17';
+const SOLO_PLAY_EXTRA_SECONDS_MAX = 600;
+const SOLO_PLAY_EXTRA_STORAGE_KEY = 'soloPlayExtraSeconds';
+
+// 솔로 표에서 최고 난이도 행과 별도로 한 번 더 보여줄 채보 (Sage NORMAL, 로앤파 HARD).
+const SOLO_PINNED_CHARTS = [
+    { songId: 448, difficulty: 'normal' },
+    { songId: 226, difficulty: 'hard' },
+];
+
+// 멀티·솔로 표의 최대 플레이 레벨(비우면 제한 없음).
+const MAX_LEVEL_STORAGE_KEY = 'allSongsMaxLevel';
+const MAX_LEVEL_LIMIT = 99;
+
+const normalizeMaxLevel = (value) => {
+    if (value === '' || value === null || value === undefined) return null;
+    const parsed = Math.floor(Number(value));
+    if (!Number.isFinite(parsed) || parsed <= 0) return null;
+    return Math.min(MAX_LEVEL_LIMIT, parsed);
+};
+
+const normalizeSoloPlayExtraSeconds = (value) => {
+    if (value === '' || value === null || value === undefined) return SOLO_PLAY_EXTRA_SECONDS;
+    const parsed = Math.floor(Number(value));
+    if (!Number.isFinite(parsed) || parsed < 0) return SOLO_PLAY_EXTRA_SECONDS;
+    return Math.min(SOLO_PLAY_EXTRA_SECONDS_MAX, parsed);
+};
 const DIFFICULTY_COLORS = {
     master: { backgroundColor: '#cc33ff', color: '#FFFFFF' },
     append: { background: 'linear-gradient(to bottom right, #ad92fd, #fe7bde)', color: '#FFFFFF' },
@@ -45,10 +78,13 @@ const AllSongsTable = ({
     effi,
     skills,
     isAutoMode = false,
+    // 솔로 라이브 기준(멀티와 같은 5불, 솔로 기본점·스킬 계수·EP 공식)으로 계산한다.
+    isSoloMode = false,
     energyUsed = 1,
     skillPush = false,
 }) => {
     const { t } = useTranslation();
+    const tx = useUiText();
     const [results, setResults] = useState([]);
     const [isCalculating, setIsCalculating] = useState(false);
     const [expandedRow, setExpandedRow] = useState(null);
@@ -61,6 +97,28 @@ const AllSongsTable = ({
     const [searchQuery, setSearchQuery] = useState('');
     const [isSearchOpen, setIsSearchOpen] = useState(false);
     const [isEfficiencyOrder, setIsEfficiencyOrder] = useState(true);
+    const [soloPlayExtraSeconds, setSoloPlayExtraSeconds] = useState(
+        () => {
+            const stored = readStorageItem(SOLO_PLAY_EXTRA_STORAGE_KEY);
+            if (stored === null || stored === undefined || stored === SOLO_PLAY_EXTRA_SECONDS_LEGACY_DEFAULT) {
+                return String(SOLO_PLAY_EXTRA_SECONDS);
+            }
+            return stored;
+        },
+    );
+    const normalizedSoloPlayExtraSeconds = normalizeSoloPlayExtraSeconds(soloPlayExtraSeconds);
+    const [maxLevelInput, setMaxLevelInput] = useState(() => readStorageItem(MAX_LEVEL_STORAGE_KEY) ?? '');
+    // 오토 표는 레벨 제한과 무관하다.
+    const maxLevel = isAutoMode ? null : normalizeMaxLevel(maxLevelInput);
+
+    useEffect(() => {
+        if (isAutoMode) return;
+        writeStorageItem(MAX_LEVEL_STORAGE_KEY, maxLevel === null ? '' : String(maxLevel));
+    }, [isAutoMode, maxLevel]);
+
+    useEffect(() => {
+        writeStorageItem(SOLO_PLAY_EXTRA_STORAGE_KEY, String(normalizedSoloPlayExtraSeconds));
+    }, [normalizedSoloPlayExtraSeconds]);
     const [show3DOnly, setShow3DOnly] = useState(false);
     const [songOptions, setSongOptions] = useState([]);
     const [musicMetas, setMusicMetas] = useState([]);
@@ -94,15 +152,42 @@ const AllSongsTable = ({
             handleRefresh();
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isVisible, targetDifficulty, songOptions, musicMetaLookup, energyUsed, isAutoMode, skillPush]);
+    }, [isVisible, targetDifficulty, songOptions, musicMetaLookup, energyUsed, isAutoMode, isSoloMode, skillPush, maxLevel]);
 
     // Reset pagination when search query changes
     useEffect(() => {
         setCurrentPage(1);
     }, [searchQuery, show3DOnly]);
 
+    // 시속순은 솔로 표에만 있으므로 멀티로 바꾸면 기본 정렬로 돌린다.
+    useEffect(() => {
+        if (!isSoloMode && sortKey === 'hourlyEP') setSortKey('maxEP');
+    }, [isSoloMode, sortKey]);
+
+    // 솔로 시속은 추가시간만 바뀌어도 재계산 없이 다시 매긴다.
+    const soloHourlyResults = useMemo(() => {
+        if (!isSoloMode) return results;
+        const withHourly = results.map(result => {
+            const playSeconds = Math.floor(Number(result.autoDurationSeconds) || Number(result.length) || 0)
+                + normalizedSoloPlayExtraSeconds;
+            const playsPerHour = playSeconds > 0 ? 3600 / playSeconds : 0;
+            return {
+                ...result,
+                soloPlaySeconds: playSeconds,
+                soloPlaysPerHour: playsPerHour,
+                soloHourlyEP: Math.floor(result.maxEP * playsPerHour),
+            };
+        });
+        if (sortKey === 'hourlyEP') {
+            withHourly.sort((a, b) => (sortOrder === 'desc'
+                ? b.soloHourlyEP - a.soloHourlyEP
+                : a.soloHourlyEP - b.soloHourlyEP));
+        }
+        return withHourly;
+    }, [results, isSoloMode, normalizedSoloPlayExtraSeconds, sortKey, sortOrder]);
+
     const filteredResults = useMemo(() => {
-        let finalResults = results;
+        let finalResults = soloHourlyResults;
 
         if (normalizedSearchQuery) {
             finalResults = finalResults.filter(row => (row.searchText || '').includes(normalizedSearchQuery));
@@ -169,7 +254,7 @@ const AllSongsTable = ({
         }
 
         return finalResults;
-    }, [results, normalizedSearchQuery, show3DOnly, isEfficiencyOrder, isAutoMode, sortKey, sortOrder]);
+    }, [soloHourlyResults, normalizedSearchQuery, show3DOnly, isEfficiencyOrder, isAutoMode, sortKey, sortOrder]);
 
     // Re-trigger calculation
     const handleRefresh = () => {
@@ -235,11 +320,13 @@ const AllSongsTable = ({
         // Skills: passed prop is array. If simplistic "200" logic was needed if empty, PowerTab handles it or we trust input.
         // But we need to know what to display.
         // If it's simple mode, all skills are same.
-        // Multi keeps its existing 5-energy basis; Auto follows the selected energy.
+        // Multi/Solo keep the existing 5-energy basis; Auto follows the selected energy.
         const fireMultiplier = isAutoMode
             ? getAutoEventPointMultiplier(energyUsed)
             : getEventPointMultiplier(5);
-        const currentLiveType = isAutoMode ? LiveType.AUTO : LiveType.MULTI;
+        const currentLiveType = isAutoMode
+            ? LiveType.AUTO
+            : (isSoloMode ? LiveType.SOLO : LiveType.MULTI);
 
         const calculatedResults = [];
         const diffsToCheck = targetDifficulty === 'best'
@@ -250,6 +337,9 @@ const AllSongsTable = ({
 
         // 단일 난이도 결과 계산 헬퍼
         const calcDiffResult = (song, diff) => {
+            // 레벨을 모르는 채보는 걸러내지 않는다.
+            const chartLevel = Number(song.levels?.[diff]);
+            if (maxLevel !== null && Number.isFinite(chartLevel) && chartLevel > maxLevel) return null;
             const meta = musicMetaLookup.get(`${Number(song.id)}:${diff}`);
             if (!meta) return null;
             try {
@@ -323,7 +413,7 @@ const AllSongsTable = ({
             });
             const best = songResults[0];
 
-            calculatedResults.push({
+            const baseRow = {
                 id: song.id,
                 name: song.name,
                 title_jp: song.title_jp,
@@ -333,16 +423,31 @@ const AllSongsTable = ({
                 mv: song.mv,
                 unit: song.unit,
                 release_date: song.release_date,
-                autoDurationSeconds: best.musicTime,
                 searchText: [
                     song.name,
                     song.title_jp,
                     song.title_hi,
                     song.title_hangul
                 ].map(normalizeSearchText).join('\n'),
-                ...best,
                 allDiffs: allDiffResults
-            });
+            };
+            calculatedResults.push({ ...baseRow, ...best, rowKey: String(song.id), autoDurationSeconds: best.musicTime });
+
+            // 전체 난이도 보기일 때만, 최고 행과 다른 지정 채보를 따로 한 줄 더 넣는다.
+            if (isSoloMode && targetDifficulty === 'best') {
+                SOLO_PINNED_CHARTS
+                    .filter(chart => chart.songId === Number(song.id) && chart.difficulty !== best.difficulty)
+                    .forEach(chart => {
+                        const pinned = allDiffResults.find(result => result.difficulty === chart.difficulty);
+                        if (!pinned) return;
+                        calculatedResults.push({
+                            ...baseRow,
+                            ...pinned,
+                            rowKey: `${song.id}:${chart.difficulty}`,
+                            autoDurationSeconds: pinned.musicTime,
+                        });
+                    });
+            }
         });
 
         // Set used params state
@@ -442,7 +547,7 @@ const AllSongsTable = ({
                                 language === 'ko'
                                     ? '곡 제목, 히라가나, 한글 발음으로 검색...'
                                     : language === 'ja'
-                                        ? '樂曲名'
+                                        ? '曲名・ひらがなで検索...'
                                         : 'Search by title...'
                             }
                             className="w-full text-sm outline-none bg-transparent"
@@ -463,7 +568,7 @@ const AllSongsTable = ({
                 )}
 
                 {/* Header Control */}
-                <div className={`flex justify-between items-center bg-gray-50 px-4 py-2 border-b border-gray-200 ${isSearchOpen ? '' : 'rounded-t-lg'}`}>
+                <div className={`flex justify-between items-center bg-gray-50 px-2 md:px-4 py-2 border-b border-gray-200 ${isSearchOpen ? '' : 'rounded-t-lg'}`}>
                     <div className="flex items-center gap-2 relative">
                         {/* Search Trigger (Left of Difficulty) */}
                         {!isSearchOpen && (
@@ -628,13 +733,90 @@ const AllSongsTable = ({
                                 </div>
                                 {!isAutoMode && (
                                     <div className="text-[10px] md:text-xs font-bold text-blue-500">
-                                        {internalLabel}:{displayedSkill}%{isAvg && <span className="text-[9px] font-normal ml-0.5">({language === 'ko' ? '평균' : 'avg'})</span>}
+                                        {isSoloMode && (
+                                            <span className="mr-1 rounded bg-emerald-50 px-1 text-emerald-600">
+                                                {t('power.solo_scores_badge')}
+                                            </span>
+                                        )}
+                                        {internalLabel}:{displayedSkill}%{isAvg && <span className="text-[9px] font-normal ml-0.5">({tx('평균')})</span>}
                                     </div>
                                 )}
                             </div>
                         );
                     })()}
                 </div>
+
+                {!isAutoMode && (
+                    <div className="bg-white px-2 md:px-4 py-2 border-x border-b border-gray-200 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                            <label htmlFor="all-songs-max-level" className="text-[11px] md:text-xs font-bold text-gray-700">
+                                {t('power.max_level_label')}
+                            </label>
+                            <div className="flex items-center gap-1">
+                                <input
+                                    id="all-songs-max-level"
+                                    type="number"
+                                    min="1"
+                                    max={MAX_LEVEL_LIMIT}
+                                    inputMode="numeric"
+                                    value={maxLevelInput}
+                                    onChange={(event) => {
+                                        const rawValue = event.target.value;
+                                        if (rawValue === '') {
+                                            setMaxLevelInput('');
+                                            return;
+                                        }
+                                        const value = Math.floor(Number(rawValue));
+                                        if (!Number.isFinite(value)) return;
+                                        setMaxLevelInput(String(Math.min(MAX_LEVEL_LIMIT, Math.max(1, value))));
+                                    }}
+                                    onFocus={(event) => event.target.select()}
+                                    placeholder={t('power.max_level_placeholder')}
+                                    className="w-16 text-center bg-white border border-gray-200 rounded-lg px-1 py-1 text-xs font-bold text-gray-800 placeholder:text-[10px] placeholder:font-medium focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                                />
+                                <span className="text-[11px] md:text-xs font-bold text-gray-500">{t('power.max_level_suffix')}</span>
+                            </div>
+                        </div>
+                        {isSoloMode && (
+                            <div className="border-t border-gray-100 pt-2">
+                                <div className="flex items-center justify-between gap-2">
+                                    <label htmlFor="solo-play-extra-seconds" className="text-[11px] md:text-xs font-bold text-gray-700">
+                                        {t('power.solo_play_time_label')}
+                                    </label>
+                                    <div className="flex items-center gap-1">
+                                        <span className="text-[11px] md:text-xs font-bold text-gray-500">{t('power.solo_play_time_prefix')}</span>
+                                        <input
+                                            id="solo-play-extra-seconds"
+                                            type="number"
+                                            min="0"
+                                            max={SOLO_PLAY_EXTRA_SECONDS_MAX}
+                                            inputMode="numeric"
+                                            value={soloPlayExtraSeconds}
+                                            onChange={(event) => {
+                                                const rawValue = event.target.value;
+                                                if (rawValue === '') {
+                                                    setSoloPlayExtraSeconds('');
+                                                    return;
+                                                }
+                                                const value = Math.floor(Number(rawValue));
+                                                if (!Number.isFinite(value)) return;
+                                                setSoloPlayExtraSeconds(String(Math.min(SOLO_PLAY_EXTRA_SECONDS_MAX, Math.max(0, value))));
+                                            }}
+                                            onBlur={() => setSoloPlayExtraSeconds(String(normalizedSoloPlayExtraSeconds))}
+                                            onFocus={(event) => event.target.select()}
+                                            placeholder={String(SOLO_PLAY_EXTRA_SECONDS)}
+                                            className="w-12 text-center bg-white border border-gray-200 rounded-lg px-1 py-1 text-xs font-bold text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                                        />
+                                        <span className="text-[11px] md:text-xs font-bold text-gray-500">{t('power.solo_play_time_suffix')}</span>
+                                    </div>
+                                </div>
+                                <p className="mt-1 text-[10px] md:text-[11px] font-medium leading-snug text-gray-500">
+                                    {t('power.solo_play_time_note', { seconds: SOLO_PLAY_EXTRA_SECONDS })}
+                                </p>
+                            </div>
+                        )}
+                    </div>
+                )}
 
                 <div className="overflow-hidden rounded-b-lg border border-gray-200 border-t-0">
                     {isCalculating ? (
@@ -645,15 +827,15 @@ const AllSongsTable = ({
                     ) : (
                         <table className="w-full text-left border-collapse table-fixed">
                             <thead>
-                                <tr className="bg-white text-gray-600 text-[10px] md:text-xs uppercase tracking-wider border-b border-gray-200">
-                                    <th className="px-1 py-1 md:px-2 md:py-2 font-bold text-center select-none w-8">#</th>
-                                    <th className="px-1 py-1 md:px-2 md:py-2 font-bold text-left select-none w-auto">{language === 'ko' ? '곡명' : 'Song'}</th>
+                                <tr className="bg-white text-gray-600 text-[10px] md:text-xs uppercase tracking-normal md:tracking-wider border-b border-gray-200">
+                                    <th className="px-0.5 py-1 md:px-1.5 md:py-2 font-bold text-center select-none w-7 md:w-9">#</th>
+                                    <th className="px-0.5 py-1 md:px-1.5 md:py-2 font-bold text-left select-none w-auto">{tx('곡명')}</th>
                                     <th
-                                        className="px-1 py-1 md:px-2 md:py-2 font-bold text-center select-none w-[50px] min-w-[50px] md:w-[70px] md:min-w-[70px] cursor-pointer hover:bg-gray-50 transition-colors group"
+                                        className="px-0.5 py-1 md:px-1.5 md:py-2 font-bold text-center select-none w-[40px] min-w-[40px] md:w-[56px] md:min-w-[56px] cursor-pointer hover:bg-gray-50 transition-colors group"
                                         onClick={() => handleSortToggle('rank')}
                                     >
-                                        <div className="flex items-center justify-center gap-1">
-                                            {language === 'ko' ? '난이도' : 'Diff'}
+                                        <div className="flex items-center justify-center gap-0.5">
+                                            {tx('난이도')}
                                             {isAutoMode && (
                                                 <svg xmlns="http://www.w3.org/2000/svg" className={`h-3 w-3 transition-transform ${sortKey === 'rank' ? (sortOrder === 'asc' ? 'rotate-180' : '') : 'opacity-0 group-hover:opacity-50'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
@@ -662,28 +844,21 @@ const AllSongsTable = ({
                                         </div>
                                     </th>
                                     <th
-                                        className="px-1 py-1 md:px-2 md:py-2 font-bold text-center select-none w-[60px] min-w-[60px] md:w-[80px] md:min-w-[80px] cursor-pointer hover:bg-gray-50 transition-colors group"
+                                        className={`px-0.5 py-1 md:px-1.5 md:py-2 font-bold text-center select-none cursor-pointer hover:bg-gray-50 transition-colors group ${isAutoMode ? 'w-[56px] min-w-[56px] md:w-[80px] md:min-w-[80px]' : 'w-[40px] min-w-[40px] md:w-[60px] md:min-w-[60px]'}`}
                                         onClick={() => handleSortToggle('length')}
                                     >
                                         <div className="flex items-center justify-center gap-1">
-                                            {language === 'ko' ? (
-                                                <div className="flex flex-col items-center">
-                                                    <span>길이</span>
-                                                    {isAutoMode && <span className="text-[9px] text-pink-500 font-bold leading-none">99오토</span>}
-                                                </div>
-                                            ) : (
-                                                <div className="flex flex-col items-center">
-                                                    <span>Len</span>
-                                                    {isAutoMode && <span className="text-[9px] text-pink-500 font-bold leading-none">99Auto</span>}
-                                                </div>
-                                            )}
+                                            <div className="flex flex-col items-center">
+                                                <span>{tx('길이')}</span>
+                                                {isAutoMode && <span className="text-[9px] text-pink-500 font-bold leading-none">{tx('99오토')}</span>}
+                                            </div>
                                             <svg xmlns="http://www.w3.org/2000/svg" className={`h-3 w-3 transition-transform ${sortKey === 'length' ? (sortOrder === 'asc' ? 'rotate-180' : '') : 'opacity-0 group-hover:opacity-50'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
                                             </svg>
                                         </div>
                                     </th>
                                     <th
-                                        className="px-1 py-1 md:px-2 md:py-2 font-bold text-center select-none cursor-pointer hover:bg-gray-50 transition-colors group w-[80px] min-w-[80px] md:w-[140px] md:min-w-[140px]"
+                                        className={`px-0.5 py-1 md:px-1.5 md:py-2 font-bold text-center select-none cursor-pointer hover:bg-gray-50 transition-colors group ${isSoloMode ? 'w-[60px] min-w-[60px] md:w-[100px] md:min-w-[100px]' : 'w-[68px] min-w-[68px] md:w-[110px] md:min-w-[110px]'}`}
                                         onClick={() => handleSortToggle('maxEP')}
                                     >
                                         <div className="flex items-center justify-center gap-1">
@@ -697,25 +872,38 @@ const AllSongsTable = ({
                                             </svg>
                                         </div>
                                     </th>
+                                    {isSoloMode && (
+                                        <th
+                                            className="px-0.5 py-1 md:px-1.5 md:py-2 font-bold text-center select-none cursor-pointer hover:bg-gray-50 transition-colors group w-[60px] min-w-[60px] md:w-[96px] md:min-w-[96px]"
+                                            onClick={() => handleSortToggle('hourlyEP')}
+                                        >
+                                            <div className="flex items-center justify-center gap-1">
+                                                {t('power.solo_hourly_header')}
+                                                <svg xmlns="http://www.w3.org/2000/svg" className={`h-3 w-3 transition-transform ${sortKey === 'hourlyEP' ? (sortOrder === 'asc' ? 'rotate-180' : '') : 'opacity-0 group-hover:opacity-50'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                                                </svg>
+                                            </div>
+                                        </th>
+                                    )}
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-gray-100 bg-white">
                                 {currentItems.map((res, idx) => {
                                     const rank = (currentPage - 1) * itemsPerPage + idx + 1;
-                                    const isExpanded = expandedRow === res.id;
+                                    const isExpanded = expandedRow === res.rowKey;
                                     return (
-                                        <React.Fragment key={res.id}>
+                                        <React.Fragment key={res.rowKey}>
                                             <tr
                                                 className={`hover:bg-gray-50 transition-colors duration-200 group/row cursor-pointer ${isExpanded ? 'bg-indigo-50/50' : ''}`}
-                                                onClick={() => handleRowClick(res.id)}
+                                                onClick={() => handleRowClick(res.rowKey)}
                                             >
                                                 <td
-                                                    className="px-1 py-1 md:px-2 md:py-2 text-center text-white text-xs font-bold shadow-sm"
+                                                    className="px-0.5 py-1 md:px-1.5 md:py-2 text-center text-white text-xs font-bold shadow-sm"
                                                     style={{ backgroundColor: UNIT_COLORS[res.unit] || '#9ca3af' }}
                                                 >
                                                     {rank}
                                                 </td>
-                                                <td className="px-1 py-1 md:px-2 md:py-2 text-left align-middle max-w-[120px] md:max-w-[200px]">
+                                                <td className="px-0.5 py-1 md:px-1.5 md:py-2 text-left align-middle">
                                                     <div className="flex items-center gap-1 w-full">
                                                         <span className="text-gray-800 text-[13px] md:text-base font-medium block truncate">
                                                             {language === 'ko' ? res.name : res.title_jp}
@@ -727,7 +915,7 @@ const AllSongsTable = ({
                                                         )}
                                                     </div>
                                                 </td>
-                                                <td className="px-1 py-1 md:px-2 md:py-2 text-center align-middle">
+                                                <td className="px-0.5 py-1 md:px-1.5 md:py-2 text-center align-middle">
                                                     <div className="flex flex-col items-center justify-center gap-1">
                                                         <span
                                                             className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wide leading-tight shadow-sm"
@@ -746,7 +934,7 @@ const AllSongsTable = ({
                                                         )}
                                                     </div>
                                                 </td>
-                                                <td className="px-1 py-1 md:px-2 md:py-2 text-center align-middle">
+                                                <td className="px-0.5 py-1 md:px-1.5 md:py-2 text-center align-middle">
                                                     <div className="flex flex-col items-center">
                                                         <span className="text-gray-500 text-xs font-medium">
                                                             {(() => {
@@ -762,21 +950,35 @@ const AllSongsTable = ({
                                                                     const totalAutoSecs = (res.length + 30) * 99;
                                                                     const hours = Math.floor(totalAutoSecs / 3600);
                                                                     const minutes = Math.floor((totalAutoSecs % 3600) / 60);
-                                                                    return language === 'ko' ? `${hours}시간 ${minutes}분` : `${hours}h ${minutes}m`;
+                                                                    return tx('{h}시간 {m}분', { h: hours, m: minutes });
                                                                 })()}
                                                             </span>
                                                         )}
                                                     </div>
                                                 </td>
-                                                <td className="px-1 py-1 md:px-2 md:py-2 text-center align-middle">
-                                                    <span className="text-blue-600 text-sm md:text-lg font-bold tracking-tight">
+                                                <td className="px-0.5 py-1 md:px-1.5 md:py-2 text-center align-middle">
+                                                    <span className={`text-blue-600 ${isSoloMode ? 'text-[13px]' : 'text-sm'} md:text-lg font-bold tracking-tight tabular-nums`}>
                                                         {(isAutoMode ? res.averageEP : res.maxEP).toLocaleString()}
                                                     </span>
                                                 </td>
+                                                {isSoloMode && (
+                                                    <td className="px-0.5 py-1 md:px-1.5 md:py-2 text-center align-middle">
+                                                        {res.soloPlaySeconds > 0 ? (
+                                                            <div className="flex flex-col items-center leading-tight whitespace-nowrap">
+                                                                <span className="text-sky-600 text-xs md:text-base font-bold tracking-tight tabular-nums">
+                                                                    {res.soloHourlyEP.toLocaleString()}
+                                                                </span>
+                                                                <span className="mt-0.5 text-[10px] text-gray-400 font-medium">
+                                                                    {t('power.solo_hourly_plays', { count: res.soloPlaysPerHour.toFixed(1) })}
+                                                                </span>
+                                                            </div>
+                                                        ) : '-'}
+                                                    </td>
+                                                )}
                                             </tr>
                                             {isExpanded && (
                                                 <tr className="bg-gray-50">
-                                                    <td colSpan="5" className="p-3">
+                                                    <td colSpan={isSoloMode ? 6 : 5} className="p-3">
                                                         <div className="bg-white rounded-lg border border-gray-100 overflow-hidden shadow-sm max-w-sm mx-auto">
                                                             <table className="w-full text-xs">
                                                                 <thead className="bg-gray-50 text-gray-500 border-b border-gray-100">

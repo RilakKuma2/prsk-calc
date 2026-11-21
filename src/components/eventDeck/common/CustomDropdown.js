@@ -3,6 +3,7 @@ import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } f
 import { createPortal } from 'react-dom';
 import { createFrameScheduler, hasSameStyle } from './frameScheduler.js';
 import './CustomDropdown.css';
+import { useEventDeckText } from '../i18n';
 // Accept existing option markup so conditional and translated labels stay at the call site.
 function readOptions(children) {
     return React.Children.toArray(children).flatMap(child => {
@@ -13,7 +14,9 @@ function readOptions(children) {
         return readOptions(child.props.children);
     });
 }
-export default function CustomDropdown({ value, options, children, onChange, ariaLabel, className = '', style, disabled, id, title, name, open: controlledOpen, onOpenChange, placeholder = '선택', ...aria }) {
+export default function CustomDropdown({ value, options, children, onChange, ariaLabel, className = '', style, disabled, id, title, name, open: controlledOpen, onOpenChange, placeholder: suppliedPlaceholder, ...aria }) {
+    const { tr } = useEventDeckText();
+    const placeholder = suppliedPlaceholder || tr('선택');
     const items = useMemo(() => options || readOptions(children), [options, children]);
     const [localOpen, setLocalOpen] = useState(false);
     const open = controlledOpen ?? localOpen;
@@ -29,7 +32,7 @@ export default function CustomDropdown({ value, options, children, onChange, ari
     const menuId = useId();
     const searchRef = useRef({ text: '', time: 0 });
     const selected = items.find(option => String(option.value) === String(value));
-    const label = ariaLabel || aria['aria-label'] || title || '선택';
+    const label = ariaLabel || aria['aria-label'] || title || tr('선택');
     const close = (restoreFocus = false) => {
         setOpen(false);
         if (restoreFocus)

@@ -17,6 +17,7 @@ import {
     EVENT_ATTRS, EVENT_UNITS, ORIGINAL_CHAR_UNIT, VS_CHAR_IDS,
     DEFAULT_AUTO_EVENT_OVERRIDE, loadAutoEventOverride, getAutoEventOverrideCache, watchAutoEventOverride
 } from '../utils/eventInfoUtils';
+import { uiText, useUiText } from '../utils/uiText';
 
 const AutoTab = lazy(() => import('./AutoTab'));
 const PowerTab = lazy(() => import('./PowerTab'));
@@ -30,7 +31,7 @@ const SKILL_LEVEL_OPTIONS = [1, 2, 3, 4];
 
 const ResultTabFallback = () => (
     <div className="flex justify-center py-6 text-sm font-medium text-gray-400">
-        불러오는 중...
+        {uiText('불러오는 중...')}
     </div>
 );
 
@@ -148,6 +149,7 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
     const { isKorean } = useServer();
     const friendCodeStorageKey = isKorean ? 'savedFriendCode_kr' : 'savedFriendCode';
     const { t, language } = useTranslation();
+    const tx = useUiText();
     const navigate = useNavigate();
 
     // Map subPath to view key
@@ -1060,7 +1062,7 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                 <div
                     className={`${DECK_LOADED_CONTROL_CLASS} ${colorClass}`}
                     onClick={() => isLoaded && switchBloomFesToManual(memberKey)}
-                    title={isLoaded ? '클릭하여 직접 입력' : undefined}
+                    title={isLoaded ? tx('클릭하여 직접 입력') : undefined}
                 >
                     {range.min === range.max ? `${range.min}%` : `${range.min}~${range.max}%`}
                 </div>
@@ -1149,7 +1151,7 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                                         <div className="mb-1 text-left text-xs font-bold text-gray-600">속성</div>
                                         <EventOverrideDropdown
                                             value={eventOverride.attr}
-                                            options={EVENT_ATTRS}
+                                            options={EVENT_ATTRS.filter(attr => attr.key !== 'memories')}
                                             assetPath="attributes"
                                             iconOnly
                                             autoOption={autoAttrOption}
@@ -1277,7 +1279,7 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                         <div
                             className={`${DECK_LOADED_CONTROL_CLASS} bg-indigo-50 text-indigo-700 hover:bg-indigo-100`}
                             onClick={() => { setFocusedLoadedField('totalPower'); updateDeck('totalPower', ''); }}
-                            title="클릭하여 직접 입력"
+                            title={tx('클릭하여 직접 입력')}
                         >
                             {totalPower}
                         </div>
@@ -1370,7 +1372,7 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                         <div
                             className={`${DECK_LOADED_CONTROL_CLASS} bg-indigo-50 text-indigo-700 hover:bg-indigo-100`}
                             onClick={() => { setFocusedLoadedField('eventBonus'); updateDeck('eventBonus', eventBonus); }}
-                            title="클릭하여 직접 입력"
+                            title={tx('클릭하여 직접 입력')}
                         >
                             {eventBonus}<span className="text-xs ml-0.5">%</span>
                         </div>
@@ -1414,7 +1416,7 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                         {hasAnyVisibleLoaded && (
                             <button
                                 onClick={handleResetLoadedData}
-                                title="불러온 값 초기화"
+                                title={tx('불러온 값 초기화')}
                                 className="deck-loaded-reset-button flex items-center justify-center w-6 h-6 rounded-full bg-red-100 hover:bg-red-200 text-red-500 hover:text-red-600 transition-all duration-150 shadow-sm hover:shadow"
                             >
                                 <svg

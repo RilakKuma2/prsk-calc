@@ -1,6 +1,9 @@
 // Adapted from sekai-statics/src/components/common/FloatingModalCloseButton.tsx for the calculator.
 import React from 'react';
-const FloatingModalCloseButton = React.forwardRef(({ onClick, ariaLabel = '닫기', sticky = false, className = '', }, ref) => {
+import { useEventDeckText } from '../i18n';
+const FloatingModalCloseButton = React.forwardRef(({ onClick, ariaLabel: suppliedLabel, sticky = false, className = '', }, ref) => {
+    const { tr } = useEventDeckText();
+    const ariaLabel = suppliedLabel || tr('닫기');
     const buttonRef = React.useRef(null);
     React.useLayoutEffect(() => {
         const button = buttonRef.current;

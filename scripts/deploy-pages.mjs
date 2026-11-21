@@ -44,7 +44,51 @@ if (git(['remote', 'get-url', 'origin'], { allowFail: true }) !== remoteUrl) {
 const fetched = git(['fetch', '-q', '--depth=1', 'origin', `+refs/heads/${branch}:${deployedRef}`], { allowFail: true }) !== null;
 if (!fetched) console.warn(`Could not fetch ${branch}; uploading the full build.`);
 
+// Keep the previous deployment's hashed /static chunks for one more deploy.
+// A tab (or an edge node mid-rollout) can still run the old main bundle; without
+// its lazy chunks the SPA fallback answers with index.html and the page goes blank.
+// deploy-assets.json lists only this build's own chunks, so retained files drop
+// out on the following deploy instead of piling up forever.
+const ASSET_MANIFEST = 'deploy-assets.json';
+const listFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? listFiles(full) : [full];
+});
+const staticDir = path.join(buildDir, 'static');
+const ownAssets = fs.existsSync(staticDir)
+    ? listFiles(staticDir).map(file => path.relative(buildDir, file).split(path.sep).join('/')).sort()
+    : [];
+fs.writeFileSync(path.join(buildDir, ASSET_MANIFEST), `${JSON.stringify(ownAssets)}\n`);
+
 git(['add', '-A', '.']);
+
+if (fetched) {
+    const ownAssetSet = new Set(ownAssets);
+    const previousEntries = (git(['ls-tree', '-r', '-z', deployedRef, '--', 'static/'], { allowFail: true }) || '')
+        .split('\0').filter(Boolean).map(line => {
+            const [meta, filePath] = line.split('\t');
+            const [mode, type, sha] = meta.split(' ');
+            return { mode, type, sha, filePath };
+        }).filter(entry => entry.type === 'blob');
+    let previousOwnAssets = null;
+    try {
+        previousOwnAssets = new Set(JSON.parse(git(['show', `${deployedRef}:${ASSET_MANIFEST}`])));
+    } catch {
+        // Deployments made before the manifest existed: retain all of their chunks once.
+    }
+    const retained = previousEntries.filter(entry => (
+        !ownAssetSet.has(entry.filePath)
+        && (!previousOwnAssets || previousOwnAssets.has(entry.filePath))
+    ));
+    if (retained.length > 0) {
+        execFileSync('git', ['--git-dir', gitDir, '--work-tree', buildDir, 'update-index', '--add', '--index-info'], {
+            input: retained.map(entry => `${entry.mode} ${entry.sha}\t${entry.filePath}`).join('\n') + '\n',
+            encoding: 'utf8',
+        });
+        console.log(`Keeping ${retained.length} chunks from the previous deployment.`);
+    }
+}
+
 const tree = git(['write-tree']);
 const commit = git(['commit-tree', tree, '-m', 'Deploy to GitHub Pages']);
 

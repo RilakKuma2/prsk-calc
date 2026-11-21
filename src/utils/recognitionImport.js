@@ -1,6 +1,7 @@
 import { readJsonStorage,readStorageItem,writeJsonStorage } from './safeStorage';
 import { CHALLENGE_PRESETS,createChallengeProfiles,mirrorActiveChallengePreset } from './challengeProfiles';
 import { projectAreaEffects,markSimulatorRanksEntered } from './simulatorArea';
+import { uiText } from './uiText';
 
 export const RECOGNITION_CHANNEL='sekai-recognition-v1';
 export const RECOGNITION_UPDATED='calc-recognition-imported';
@@ -10,9 +11,9 @@ export function loadRecognitionState() {
     if(!statePromise)statePromise=(async()=>{
         const base=process.env.PUBLIC_URL||'';
         const response=await fetch(`${base}/recognition/import-manifest.json`,{cache:'no-cache'});
-        if(!response.ok)throw Error('불러오기 화면을 준비하지 못했어요. 새로고침 후 다시 시도해주세요.');
+        if(!response.ok)throw Error(uiText('불러오기 화면을 준비하지 못했어요. 새로고침 후 다시 시도해주세요.'));
         const manifest=await response.json();
-        if(manifest.version!==1||!/^\/recognition\/assets\/state-[\w-]+\.js$/.test(manifest.state))throw Error('불러오기 화면을 업데이트해주세요.');
+        if(manifest.version!==1||!/^\/recognition\/assets\/state-[\w-]+\.js$/.test(manifest.state))throw Error(uiText('불러오기 화면을 업데이트해주세요.'));
         // An absolute URL keeps Vite's dev server from treating this /public file as source.
         return import(/* @vite-ignore */ new URL(`${base}${manifest.state}`, window.location.href).href);
     })().catch(error=>{statePromise=null;throw error;});
@@ -35,13 +36,13 @@ export function projectRecognizedCards(value,fields) {
     const details={};
     for(const id of ids)if(owned.has(id)&&value.cardDetails[id]){
         details[id]=value.cardDetails[id];
-        if(!writeJsonStorage(`ebc_card_stats_${id}`,{...readJsonStorage(`ebc_card_stats_${id}`,{}),...details[id]}))throw Error('덱의 카드 수치를 저장하지 못했어요. 브라우저 저장 공간을 확인해주세요.');
+        if(!writeJsonStorage(`ebc_card_stats_${id}`,{...readJsonStorage(`ebc_card_stats_${id}`,{}),...details[id]}))throw Error(uiText('덱의 카드 수치를 저장하지 못했어요. 브라우저 저장 공간을 확인해주세요.'));
     }
     for(const key of ['ebc_main_deck_slots','ebc_preset_1','ebc_preset_2','ebc_preset_3']){
         const slots=readJsonStorage(key,null);
         if(!Array.isArray(slots))continue;
         const next=slots.map(slot=>slot?.card&&details[String(slot.card.id)]?{...slot,...details[String(slot.card.id)]}:slot);
-        if(JSON.stringify(next)!==JSON.stringify(slots)&&!writeJsonStorage(key,next))throw Error('덱 프리셋을 저장하지 못했어요.');
+        if(JSON.stringify(next)!==JSON.stringify(slots)&&!writeJsonStorage(key,next))throw Error(uiText('덱 프리셋을 저장하지 못했어요.'));
     }
 }
 export function projectRecognizedNui(snapshot,manifest,nuiBonuses) {
@@ -52,7 +53,7 @@ export function projectRecognizedNui(snapshot,manifest,nuiBonuses) {
     const num=readStorageItem('ebc_active_area_preset','1'),preset=['1','2','3'].includes(num)?num:'1';
     const settings=readJsonStorage(`ebc_area_preset_${preset}`,{}),characters={...settings.characters};
     for(const bonus of bonuses)if(known.has(bonus.characterId))characters[bonus.characterId]={...characters[bonus.characterId],nui:bonus.percent};
-    if(!writeJsonStorage(`ebc_area_preset_${preset}`,{...settings,characters}))throw Error('누이구루미 보너스를 저장하지 못했어요.');
+    if(!writeJsonStorage(`ebc_area_preset_${preset}`,{...settings,characters}))throw Error(uiText('누이구루미 보너스를 저장하지 못했어요.'));
 }
 
 export function projectRecognizedAreas(value, fields) {
@@ -60,7 +61,7 @@ export function projectRecognizedAreas(value, fields) {
     const settings = readJsonStorage(`ebc_area_preset_${preset}`, {});
     const effects = Object.fromEntries(Object.keys(fields).map(field => JSON.parse(field)[0]).filter(key => Number.isFinite(value.effects?.[key])).map(key => [key, value.effects[key]]));
     const next = projectAreaEffects(settings, effects);
-    if (!writeJsonStorage(`ebc_area_preset_${preset}`, next)) throw Error('에어리어 수치를 저장하지 못했어요.');
+    if (!writeJsonStorage(`ebc_area_preset_${preset}`, next)) throw Error(uiText('에어리어 수치를 저장하지 못했어요.'));
 }
 
 export const CHARACTER_PROGRESS_KEY='sekai-game-character-progress-v1';
@@ -68,10 +69,10 @@ export function readCalculatorProgress(runtime,fields,surveyData={}) {
     const value=runtime.CHARACTER_PROGRESS_STORAGE.read();
     const num=readStorageItem('ebc_active_area_preset','1'),area=readJsonStorage(`ebc_area_preset_${['1','2','3'].includes(num)?num:'1'}`,{});
     const inputs=readJsonStorage('charRankInputs',{});
-    const profiles=createChallengeProfiles(surveyData);
+    const profiles=createChallengeProfiles(surveyData),baselines=readJsonStorage('charRankImported',{});
     for(const key of Object.keys(fields)){
         const [id,field]=JSON.parse(key),character=profiles.characters[id];
-        const baseline=readJsonStorage('charRankImported',{})[id];
+        const baseline=baselines[id];
         const raw=field==='rank'?area.characters?.[id]?.rank:field==='stage'?character?.presets?.[character.currentPreset]?.currentStage??inputs[id]?.challenge_stage:field==='detailRank'?baseline?.rank:field==='rankExp'?baseline?.rankExp:inputs[id]?.[field];
         if(raw==null||raw==='')continue;
         const n=Number(raw);
@@ -115,7 +116,7 @@ export function projectRecognizedCharacters(value,fields) {
     }
     for(const id of reconciledIds)if(baselines[id]){baselines[id]={...baselines[id],reconciled:true};baselineChanged=true;}
     if(detailIds.size||baselineChanged)changed.charRankImported=JSON.stringify(baselines);
-    for(const [key,text]of Object.entries(changed))if(!writeJsonStorage(key,JSON.parse(text)))throw Error('캐랭·챌라 수치를 저장하지 못했어요.');
+    for(const [key,text]of Object.entries(changed))if(!writeJsonStorage(key,JSON.parse(text)))throw Error(uiText('캐랭·챌라 수치를 저장하지 못했어요.'));
     return changed;
 }
 
@@ -132,7 +133,7 @@ export function pendingCharacterProgress(value) {
 export function markCharacterProgressProjected(value,fields) {
     const previous=readJsonStorage(PROGRESS_PROJECTED_KEY,{characters:{}}),characters={...previous.characters};
     for(const key of Object.keys(fields)){const [id,field]=JSON.parse(key);characters[id]={...characters[id],[field]:value.characters[id][field]};}
-    if(!writeJsonStorage(PROGRESS_PROJECTED_KEY,{schemaVersion:1,characters}))throw Error('인식 반영 기록을 저장하지 못했어요.');
+    if(!writeJsonStorage(PROGRESS_PROJECTED_KEY,{schemaVersion:1,characters}))throw Error(uiText('인식 반영 기록을 저장하지 못했어요.'));
 }
 export function applyMissingChallengeProgress(surveyData,value) {
     const profiles=createChallengeProfiles(surveyData),fields={};
@@ -147,8 +148,8 @@ export function synchronizeChallengeStage(characterId,stage) {
     const id=String(characterId),n=Number(stage);
     if(stage===''||!/^([1-9]|1\d|2[0-6])$/.test(id)||!Number.isInteger(n)||n<0||n>1000)return {};
     const inputs=readJsonStorage('charRankInputs',{}),changed={};
-    if(Number(inputs[id]?.challenge_stage)!==n){const next={...inputs,[id]:{...inputs[id],challenge_stage:n}};if(!writeJsonStorage('charRankInputs',next))throw Error('챌라 스테이지를 저장하지 못했어요.');changed.charRankInputs=JSON.stringify(next);}
+    if(Number(inputs[id]?.challenge_stage)!==n){const next={...inputs,[id]:{...inputs[id],challenge_stage:n}};if(!writeJsonStorage('charRankInputs',next))throw Error(uiText('챌라 스테이지를 저장하지 못했어요.'));changed.charRankInputs=JSON.stringify(next);}
     const value=readJsonStorage(CHARACTER_PROGRESS_KEY,{schemaVersion:1,characters:{}});
-    if(value.characters?.[id]?.stage!==n){const next={schemaVersion:1,characters:{...value.characters,[id]:{...value.characters?.[id],stage:n}}};if(!writeJsonStorage(CHARACTER_PROGRESS_KEY,next)||!writeJsonStorage(`${CHARACTER_PROGRESS_KEY}:dirty`,1))throw Error('챌라 스테이지를 저장하지 못했어요.');window.dispatchEvent(new CustomEvent('character-progress-edited'));}
+    if(value.characters?.[id]?.stage!==n){const next={schemaVersion:1,characters:{...value.characters,[id]:{...value.characters?.[id],stage:n}}};if(!writeJsonStorage(CHARACTER_PROGRESS_KEY,next)||!writeJsonStorage(`${CHARACTER_PROGRESS_KEY}:dirty`,1))throw Error(uiText('챌라 스테이지를 저장하지 못했어요.'));window.dispatchEvent(new CustomEvent('character-progress-edited'));}
     return changed;
 }

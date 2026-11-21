@@ -4,13 +4,14 @@ import { getMusicMetaSync } from './dataLoader';
 import { EVENT_POINT_MULTIPLIERS, calculateMySekaiEnergyScore } from './autoEnergy';
 import { mySekaiTableData, powerColumnThresholds, scoreRowKeys } from '../data/mySekaiTableData';
 import { numberOrDefault } from './numbers';
+import { localizedLabel } from './uiText';
 
 export const EVENT_LIVE_SOURCES = [
-  { value: 'lost', label: '로앤파', songId: 226, difficulty: 'hard', rounds: 18 },
-  { value: 'omakase', label: '오마카세', songId: 572, difficulty: 'master', rounds: 20 },
-  { value: 'envy', label: '엔비', songId: 74, difficulty: 'expert', rounds: 28 },
-  { value: 'creation_myth', label: '개벽 오토', songId: 186, difficulty: 'master', rounds: 17, auto: true },
-  { value: 'my_sekai', label: '마이세카', mySekai: true },
+  localizedLabel({ value: 'lost', songId: 226, difficulty: 'hard', rounds: 18 }, '로앤파'),
+  localizedLabel({ value: 'omakase', songId: 572, difficulty: 'master', rounds: 20 }, '오마카세'),
+  localizedLabel({ value: 'envy', songId: 74, difficulty: 'expert', rounds: 28 }, '엔비'),
+  localizedLabel({ value: 'creation_myth', songId: 186, difficulty: 'master', rounds: 17, auto: true }, '개벽 오토'),
+  localizedLabel({ value: 'my_sekai', mySekai: true }, '마이세카'),
 ];
 export const getEventLiveSource = data => EVENT_LIVE_SOURCES.find(row => row.value === data.eventLiveSong) || EVENT_LIVE_SOURCES[0];
 export const getEventLiveEnergy = bonus => Number(Object.keys(EVENT_POINT_MULTIPLIERS).find(key => EVENT_POINT_MULTIPLIERS[key] === Number(bonus)) || 0);

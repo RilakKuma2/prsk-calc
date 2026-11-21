@@ -662,7 +662,7 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
                             <input
                                 type={isChallenge ? "text" : "number"}
                                 min="0"
-                                className={`w-full bg-transparent outline-none text-right font-mono text-sm ${isChallenge && currentVal >= CHALL_EX_STAGE ? 'font-bold text-pink-500' : ''}`}
+                                className={`w-full bg-transparent outline-none text-right tabular-nums text-sm ${isChallenge && currentVal >= CHALL_EX_STAGE ? 'font-bold text-pink-500' : ''}`}
                                 style={cappedCurrent ? { color: '#8b202b' } : undefined}
                                 value={displayVal}
                                 placeholder="0"
@@ -677,7 +677,7 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
                             <input
                                 type="number"
                                 min="0"
-                                className="w-full bg-transparent outline-none text-right font-mono text-sm text-indigo-700"
+                                className="w-full bg-transparent outline-none text-right tabular-nums text-sm text-indigo-700"
                                 style={cappedTotal ? { color: '#8b202b' } : undefined}
                                 value={displayAddVal}
                                 placeholder="0"
@@ -759,7 +759,7 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
                                     <input
                                         type="number"
                                         min="0"
-                                        className="w-full bg-transparent outline-none text-right font-mono text-sm text-pink-600"
+                                        className="w-full bg-transparent outline-none text-right tabular-nums text-sm text-pink-600"
                                         value={exCurrentVal === 0 ? '' : exCurrentVal}
                                         placeholder="0"
                                         onChange={(e) => handleInputChange(config.exType, e.target.value)}
@@ -771,7 +771,7 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
                                     <input
                                         type="number"
                                         min="0"
-                                        className="w-full bg-transparent outline-none text-right font-mono text-sm text-indigo-600"
+                                        className="w-full bg-transparent outline-none text-right tabular-nums text-sm text-indigo-600"
                                         value={exAddVal === 0 ? '' : exAddVal}
                                         placeholder="0"
                                         onChange={(e) => handleInputChange(config.exType, e.target.value, true)}

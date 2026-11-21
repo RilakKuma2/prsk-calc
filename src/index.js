@@ -5,15 +5,21 @@ import './index.css';
 import App from './App';
 import './theme.css';
 import { installStaleAssetRecovery } from './utils/staleAssetRecovery';
+import AppErrorBoundary from './components/common/AppErrorBoundary';
 
 installStaleAssetRecovery();
+// From here on staleAssetRecovery owns asset failures; index.html's boot-time
+// recovery stands down.
+window.__prskBooted = true;
 
 const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(
   <React.StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
+    <AppErrorBoundary>
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>
+    </AppErrorBoundary>
   </React.StrictMode>
 );
 

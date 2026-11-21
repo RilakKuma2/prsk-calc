@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import { createPortal } from 'react-dom';
 import useModalAccessibility from '../../hooks/useModalAccessibility';
+import { useUiText } from '../../utils/uiText';
 
 const ConfirmModal = ({
     isOpen,
@@ -8,11 +9,14 @@ const ConfirmModal = ({
     message,
     onConfirm,
     onCancel,
-    confirmText = '확인',
-    cancelText = '취소',
+    confirmText: suppliedConfirmText,
+    cancelText: suppliedCancelText,
     confirmColor = 'red', // red, blue, etc.
     overlayClassName = ''
 }) => {
+    const tx = useUiText();
+    const confirmText = suppliedConfirmText ?? tx('확인');
+    const cancelText = suppliedCancelText ?? tx('취소');
     const cancelButtonRef = useRef(null);
     const dialogRef = useModalAccessibility({
         isOpen,

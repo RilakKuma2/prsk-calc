@@ -1,22 +1,31 @@
 import { API_BASE_URL, SUITE_ASSET_BASE_URL, joinUrl } from '../config/env';
 import { getSelectedServer, getServerConfig } from '../config/servers';
 import { getBannerRevealTime } from './eventTiming';
+import { localizedLabel } from './uiText';
 
 export const EVENT_ATTRS = [
-    { key: 'cool', label: '쿨', file: 'cool.webp', color: 'bg-blue-50 border-blue-200' },
-    { key: 'pure', label: '퓨어', file: 'pure.webp', color: 'bg-green-50 border-green-200' },
-    { key: 'mysterious', label: '미스', file: 'mysterious.webp', color: 'bg-purple-50 border-purple-200' },
-    { key: 'happy', label: '해피', file: 'happy.webp', color: 'bg-orange-50 border-orange-200' },
-    { key: 'cute', label: '큐트', file: 'cute.webp', color: 'bg-pink-50 border-pink-200' },
+    localizedLabel({ key: 'cool', file: 'cool.webp', color: 'bg-blue-50 border-blue-200' }, '쿨'),
+    localizedLabel({ key: 'pure', file: 'pure.webp', color: 'bg-green-50 border-green-200' }, '퓨어'),
+    localizedLabel({ key: 'mysterious', file: 'mysterious.webp', color: 'bg-purple-50 border-purple-200' }, '미스'),
+    localizedLabel({ key: 'happy', file: 'happy.webp', color: 'bg-orange-50 border-orange-200' }, '해피'),
+    localizedLabel({ key: 'cute', file: 'cute.webp', color: 'bg-pink-50 border-pink-200' }, '큐트'),
     { key: 'wl', label: 'WL' },
+    // 총집편: every attribute gets the attribute bonus, the unit's members get 75%.
+    localizedLabel({ key: 'memories' }, '총집편'),
 ];
+// Event-only modes that are not real card attributes.
+export const EVENT_MODE_ATTRS = ['wl', 'memories'];
+// 총집편's VS unit (pure VS cards only); regular unit events keep EVENT_UNITS.
+export const MEMORIES_VS_UNIT = { key: 'none', label: 'VS', file: 'Virtualsingerlogo.webp' };
+export const isMemoriesBonusRows = (rows = []) => new Set(rows.filter(row => row.cardAttr && !row.gameCharacterUnitId)
+    .map(row => row.cardAttr)).size >= 5;
 
 export const EVENT_UNITS = [
     { key: 'light_sound', label: 'L/n', file: 'Lnlogo.webp', chars: [1, 2, 3, 4] },
     { key: 'idol', label: 'MMJ', file: 'MMJlogo.webp', chars: [5, 6, 7, 8] },
     { key: 'street', label: 'VBS', file: 'VBSlogo.webp', chars: [9, 10, 11, 12] },
     { key: 'theme_park', label: 'WxS', file: 'WxSlogo.webp', chars: [13, 14, 15, 16] },
-    { key: 'school_refusal', label: '25시', file: '25jilogo.webp', chars: [17, 18, 19, 20] },
+    localizedLabel({ key: 'school_refusal', file: '25jilogo.webp', chars: [17, 18, 19, 20] }, '25시'),
 ];
 
 export const ORIGINAL_CHAR_UNIT = {
@@ -97,9 +106,10 @@ export const inferCurrentEventOverride = (events, eventBonuses, gameCharacterUni
     const gameCharacterUnitById = new Map(gameCharacterUnits.map(unit => [unit.id, unit]));
     const rows = getCurrentEventBonusRows(eventBonuses, currentEvent);
     const fallbackUnit = getEventUnitFromEvent(currentEvent);
+    const isMemories = currentEvent.eventType !== 'world_bloom' && isMemoriesBonusRows(rows);
     const attr = currentEvent.eventType === 'world_bloom'
         ? 'wl'
-        : (rows.find(row => row.cardAttr)?.cardAttr || inferEventAttrFromCards(currentEvent, cards));
+        : isMemories ? 'memories' : (rows.find(row => row.cardAttr)?.cardAttr || inferEventAttrFromCards(currentEvent, cards));
     const characterUnits = rows
         .map(row => gameCharacterUnitById.get(row.gameCharacterUnitId))
         .filter(Boolean);
@@ -113,8 +123,11 @@ export const inferCurrentEventOverride = (events, eventBonuses, gameCharacterUni
             .filter(unit => unit.gameCharacterId >= 21 && EVENT_UNITS.some(eventUnit => eventUnit.key === unit.unit))
             .map(unit => unit.unit)
     );
+    const pureVirtualSinger = isMemories && originalUnits.size === 0 && characterUnits.length > 0
+        && characterUnits.every(unit => unit.gameCharacterId >= 21 && unit.unit === 'piapro');
     const unit = originalUnits.size === 1
         ? [...originalUnits][0]
+        : pureVirtualSinger ? MEMORIES_VS_UNIT.key
         : (originalUnits.size === 0 && virtualSingerUnits.size === 1 ? [...virtualSingerUnits][0] : '');
 
     const eventCardIds = (currentEvent?.eventCards || []).map(card => Number(card?.id ?? card));

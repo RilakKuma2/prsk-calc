@@ -1,7 +1,7 @@
 import React, { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../../contexts/LanguageContext';
 import { getCardCharacterId, getCardCharacterName, getCardTitle } from '../../utils/supportCardUtils';
-import { EVENT_ATTRS } from '../../utils/eventInfoUtils';
+import { EVENT_ATTRS, EVENT_MODE_ATTRS } from '../../utils/eventInfoUtils';
 import CharacterSelector from './CharacterSelector';
 import SupportCardThumbnail from './SupportCardThumbnail';
 
@@ -42,7 +42,7 @@ export default function RecommendationExcludedCards({ cards, collection, exclude
                 <CharacterSelector selectedId={character} onSelect={setCharacter} language={language}
                     ariaLabel={t('support.recommend_all_characters')} emptyLabel={t('support.recommend_all_characters')} />
                 <div className="ebc-recommend-attribute-filters" role="group" aria-label={t('support.type')}>
-                    {EVENT_ATTRS.filter(attr => attr.key !== 'wl').map(attr => <button type="button" key={attr.key} aria-pressed={attributes.includes(attr.key)}
+                    {EVENT_ATTRS.filter(attr => !EVENT_MODE_ATTRS.includes(attr.key)).map(attr => <button type="button" key={attr.key} aria-pressed={attributes.includes(attr.key)}
                         aria-label={attr.label} title={attr.label} onClick={() => setAttributes(old => old.includes(attr.key) ? old.filter(key => key !== attr.key) : [...old, attr.key])}>
                         <img src={`${process.env.PUBLIC_URL || ''}/assets/event/attributes/${attr.file}`} alt="" />
                     </button>)}

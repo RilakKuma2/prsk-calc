@@ -21,15 +21,17 @@ function cache(map, key, value, limit) {
     while (map.size > limit) map.delete(map.keys().next().value);
     return value;
 }
+// PERFECT windows stay with the rules for the skill-drop (worst timing) variant.
+const prepareJudgedRules = raw => Object.assign(prepareRules(raw), { judgeFrames: raw.judgeFrames ?? [] });
 function getRules(baseUrl) {
-    if (!rulesPromise) rulesPromise = load(`${baseUrl}/rules.json?v=2`).then(prepareRules).catch(error => {
+    if (!rulesPromise) rulesPromise = load(`${baseUrl}/rules.json?v=2`).then(prepareJudgedRules).catch(error => {
         rulesPromise = undefined;
         throw error;
     });
     return rulesPromise;
 }
 function getLocalRules(baseUrl) {
-    if (!localRulesPromise) localRulesPromise = load(`${baseUrl}/rules.json`).then(prepareRules).catch(error => {
+    if (!localRulesPromise) localRulesPromise = load(`${baseUrl}/rules.json`).then(prepareJudgedRules).catch(error => {
         localRulesPromise = undefined;
         throw error;
     });
@@ -39,7 +41,7 @@ async function getChallengeBundle(baseUrl) {
     // One bundle attempt per worker; missing/failed bundles fall back to individual charts.
     if (!challengeBundlePromise) challengeBundlePromise = load(`${baseUrl}/challenge-top.json?v=1`).then(raw => {
         if (raw.schemaVersion !== 1 || !raw.charts || !raw.rules) throw new Error('Invalid challenge bundle');
-        const rules = prepareRules(raw.rules);
+        const rules = prepareJudgedRules(raw.rules);
         bundledCharts = raw.charts;
         rulesPromise = Promise.resolve(rules);
     }).catch(() => {});

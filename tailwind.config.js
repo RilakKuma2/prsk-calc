@@ -4,7 +4,10 @@ module.exports = {
         "./src/**/*.{js,jsx,ts,tsx}",
     ],
     theme: {
-        extend: {},
+        extend: {
+            // No monospace anywhere on this site: `font-mono` falls back to the page font.
+            fontFamily: { mono: ['inherit'] },
+        },
     },
     plugins: [],
 }

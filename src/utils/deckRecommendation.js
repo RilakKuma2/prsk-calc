@@ -6,6 +6,7 @@ import { readJsonStorage } from './safeStorage';
 import { eventDeckAreaValue, eventDeckCommonBonus, eventDeckGate, eventDeckRank, eventDeckNui } from '../components/eventDeck/settings';
 import { eventDeckEventContext } from '../components/eventDeck/eventSettings';
 import { calculateInternalValue, calculateSlotSkillValues } from './deckUtils';
+import { uiText } from './uiText';
 
 const UNITS = { none: 'vs', light_sound: 'leoneed', idol: 'mmj', street: 'vbs', theme_park: 'wxs', school_refusal: 'niigo' };
 const MASTERS = ['eventDeckBonuses', 'gameCharacterUnits', 'eventCards', 'eventRarityBonusRates', 'eventCardBonusLimits', 'worldBloomDifferentAttributeBonuses'];
@@ -20,10 +21,10 @@ export function hasImportedCardInfo(collection) {
 }
 
 export function recommendedMainDeckValues(deck, cards) {
-    if (deck.members?.length !== 5) throw Error('추천덱의 카드 정보를 확인할 수 없어요.');
+    if (deck.members?.length !== 5) throw Error(uiText(uiText('추천덱의 카드 정보를 확인할 수 없어요.')));
     const byId = new Map(cards.map(card => [Number(card.id), card]));
     const slots = deck.members.map(member => ({ card: byId.get(Number(member.cardId)), skillLevel: member.skillLevel, isAwakened: true }));
-    if (slots.some(slot => !slot.card)) throw Error('추천덱의 카드 정보를 확인할 수 없어요.');
+    if (slots.some(slot => !slot.card)) throw Error(uiText(uiText('추천덱의 카드 정보를 확인할 수 없어요.')));
     const computed = calculateSlotSkillValues(slots), keys = ['leader', 'member2', 'member3', 'member4', 'member5'];
     const values = { totalPower: Math.round(deck.power), eventBonus: Number(deck.bonus.toFixed(1)),
         isManualTotalPowerEdit: false, isManualEventBonusEdit: false, isManualInternalEdit: false,
@@ -90,7 +91,8 @@ export function simulatorEventFromRecommendation(controls, event, masters, fallb
     const actualCharacters = Object.fromEntries(context.rows.map(row => context.unitsById.get(row.gameCharacterUnitId)).filter(Boolean)
         .map(row => [row.gameCharacterId, row.gameCharacterId <= 20 ? Object.keys(UNITS)[1 + Math.floor((row.gameCharacterId - 1) / 4)] : row.unit === 'piapro' ? 'none' : row.unit]));
     const characters = context.characters ? Object.fromEntries(Object.entries(context.characters).map(([id, unit]) => [id, units[unit] || 'none']))
-        : changedUnit ? {} : Object.keys(actualCharacters).length ? actualCharacters : fallback.characters || {};
+        // 총집편 with a unit uses the calculator's unit rule (no VS subunit members).
+        : changedUnit || (context.isMemories && context.unit) ? {} : Object.keys(actualCharacters).length ? actualCharacters : fallback.characters || {};
     const unit = context.unit || (controls.eventUnit !== 'mix' ? context.actualUnit : '');
     return { ...fallback, attr: context.attribute || fallback.attr || '', unit: units[unit] || '', isMix: unit === 'mix' || (!unit && Object.keys(characters).length > 0),
         detailOpen: controls.eventUnit === 'mix', characters, characterOrder: controls.eventCharacterOrder?.length ? controls.eventCharacterOrder : Object.keys(characters),

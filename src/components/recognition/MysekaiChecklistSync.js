@@ -3,8 +3,10 @@ import { useAccountState, useAuth, AccountStateConflictDialog } from '../../logi
 import { createMysekaiStorageAdapter, normalizeMysekaiSnapshot, isMysekaiSnapshot, getMysekaiSnapshotStats,
     hasLocalMysekaiItems, hasMysekaiConflict, mergeMysekaiSnapshots, MYSEKAI_SYNC_NAMESPACE } from '../../utils/mysekaiChecklist';
 import { loadRecognitionState, projectRecognizedNui, RECOGNITION_UPDATED } from '../../utils/recognitionImport';
+import { uiText, useUiText } from '../../utils/uiText';
 
 export default function MysekaiChecklistSync({ paused }) {
+    const tx = useUiText();
     const { user } = useAuth(), [error, setError] = useState(''), [retry, setRetry] = useState(0), projected = useRef('');
     const storage = useMemo(() => createMysekaiStorageAdapter(), []);
     const sync = useAccountState({ namespace: MYSEKAI_SYNC_NAMESPACE, storage, normalize: normalizeMysekaiSnapshot, validate: isMysekaiSnapshot,
@@ -25,7 +27,7 @@ export default function MysekaiChecklistSync({ paused }) {
         (async () => {
             if (Object.keys(value.presets[value.currentPreset].ownedFixtures).length) {
                 const [runtime, response] = await Promise.all([loadRecognitionState(), fetch(`${process.env.PUBLIC_URL || ''}/nui-recognition/manifest.json`, { cache: 'no-cache' })]);
-                if (!response.ok) throw Error('누이 보너스를 불러오지 못했어요. 다시 시도해주세요.');
+                if (!response.ok) throw Error(uiText('누이 보너스를 불러오지 못했어요. 다시 시도해주세요.'));
                 const manifest = await response.json();
                 if (!live) return;
                 projectRecognizedNui(value, manifest, runtime.nuiBonuses);
@@ -37,8 +39,8 @@ export default function MysekaiChecklistSync({ paused }) {
         return () => { live = false; };
     }, [paused, user?.id, value, status, retry]);
     return <>
-        {error && <div role="alert">{error} <button type="button" onClick={() => setRetry(value => value + 1)}>다시 시도</button></div>}
-        {status === 'error' && <p role="alert">가구 · 대사 정보는 이 브라우저에 보관 중이에요. 계정 연결을 다시 확인해주세요.</p>}
-        <AccountStateConflictDialog open={Boolean(sync.conflict)} title="가구 · 대사 정보" localSummary="이 브라우저" remoteSummary="계정" busy={status === 'saving'} onChoose={sync.resolveConflict} />
+        {error && <div role="alert">{tx(error)} <button type="button" onClick={() => setRetry(value => value + 1)}>{tx('다시 시도')}</button></div>}
+        {status === 'error' && <p role="alert">{tx('가구 · 대사 정보는 이 브라우저에 보관 중이에요. 계정 연결을 다시 확인해주세요.')}</p>}
+        <AccountStateConflictDialog open={Boolean(sync.conflict)} title={tx('가구 · 대사 정보')} localSummary={tx('이 브라우저')} remoteSummary={tx('계정')} busy={status === 'saving'} onChoose={sync.resolveConflict} />
     </>;
 }

@@ -10,7 +10,7 @@ import { AREA_EFFECTS_KEY, AREA_UNIT_KEYS, markSimulatorRanksEntered, simulatorR
 import EventOverrideDropdown from './EventOverrideDropdown';
 import { calculateSlotSkillValues, resolveSupportUnit } from '../../utils/deckUtils';
 import {
-    EVENT_ATTRS, EVENT_UNITS, ORIGINAL_CHAR_UNIT, VS_CHAR_IDS,
+    EVENT_ATTRS, EVENT_UNITS, ORIGINAL_CHAR_UNIT, VS_CHAR_IDS, EVENT_MODE_ATTRS, MEMORIES_VS_UNIT,
     DEFAULT_AUTO_EVENT_OVERRIDE, watchAutoEventOverride
 } from '../../utils/eventInfoUtils';
 import { API_BASE_URL, ASSET_BASE_URL, SUITE_ASSET_BASE_URL, joinUrl } from '../../config/env';
@@ -21,6 +21,7 @@ import {
     writeStorageItem,
 } from '../../utils/safeStorage';
 import useModalAccessibility from '../../hooks/useModalAccessibility';
+import { localizedLabel, uiText, useUiText } from '../../utils/uiText';
 
 const EventDeckRecommendationModal = lazy(() => import('./EventDeckRecommendationModal'));
 const AccountImportButton = lazy(() => import('../recognition/AccountImportButton'));
@@ -69,7 +70,7 @@ const AREA_UNIT_OPTIONS = [
     ...EVENT_UNITS,
 ];
 
-const AREA_ATTR_OPTIONS = EVENT_ATTRS.filter(attr => attr.key !== 'wl');
+const AREA_ATTR_OPTIONS = EVENT_ATTRS.filter(attr => !EVENT_MODE_ATTRS.includes(attr.key));
 
 const MAIN_DECK_RARITY_OPTIONS = [
     { key: 'rarity4', label: '★4', typeBonus: 25, masterRankBonus: [10, 12.5, 15, 17.5, 20, 25], canPickup: true, memberBonus: 20 },
@@ -83,7 +84,7 @@ const MAIN_DECK_RARITY_MAP = MAIN_DECK_RARITY_OPTIONS.reduce((acc, option) => {
     acc[option.key] = option;
     return acc;
 }, {
-    '': { key: '', label: '비움', typeBonus: 0, masterRankBonus: [0, 0, 0, 0, 0, 0], canPickup: false }
+    '': localizedLabel({ key: '', typeBonus: 0, masterRankBonus: [0, 0, 0, 0, 0, 0], canPickup: false }, '비움')
 });
 
 const createEmptyMainDeckSlots = () => (
@@ -411,7 +412,8 @@ export const getAreaPowerSummary = (slots, areaSettings) => {
     };
 };
 
-const calculateMainDeckSlotBonus = (slot, isWorldLink) => {
+// 총집편 members get 50% character bonus on top of the every-attribute 25%.
+const calculateMainDeckSlotBonus = (slot, isWorldLink, isMemories = false) => {
     const rarityOption = MAIN_DECK_RARITY_MAP[slot?.rarityKey] || MAIN_DECK_RARITY_MAP[''];
     if (!rarityOption.key) {
         return { member: 0, character: 0, type: 0, masterRank: 0, total: 0 };
@@ -422,7 +424,7 @@ const calculateMainDeckSlotBonus = (slot, isWorldLink) => {
 
     const breakdown = {
         member: (rarityOption.canPickup && slot.pickup) ? currentPickupBonus : 0,
-        character: slot.featured ? 25 : 0,
+        character: slot.featured ? (isMemories ? 50 : 25) : 0,
         type: slot.typeMatched ? rarityOption.typeBonus : 0,
         masterRank: rarityOption.masterRankBonus[normalizedMasterRank] || 0,
     };
@@ -499,7 +501,7 @@ const OptionDropdown = ({ value, options, onChange, prefix, hidePrefixOnMobile =
     );
 };
 
-const MainDeckPreviewCard = ({ rarityKey, masterRank = 0, skillLevel = 1, skillText = null, emptyText = '비움', previewCharId = 21, card = null, isAwakened = true }) => {
+const MainDeckPreviewCard = ({ rarityKey, masterRank = 0, skillLevel = 1, skillText = null, emptyText = uiText('비움'), previewCharId = 21, card = null, isAwakened = true }) => {
     const publicUrl = process.env.PUBLIC_URL || '';
 
     const getMainDeckPreviewRarity = (key) => {
@@ -598,6 +600,7 @@ export const getMissingSimulatorAreaInputs = (areaSettings, activeAreaPreset, t)
 
 const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, initialRecommendation = false }) => {
     const { t, language } = useTranslation();
+    const tx = useUiText();
     const [isWorldLink, setIsWorldLink] = useState(() => readJsonStorage(
         'ebc_is_world_link',
         false,
@@ -698,7 +701,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, init
                 .catch(err => {
                     console.error('Failed to load cards:', err);
                     if (isMounted) {
-                        setCardsError('카드 목록을 불러오지 못했습니다.');
+                        setCardsError(tx('카드 목록을 불러오지 못했습니다.'));
                         setCardsLoading(false);
                     }
                 });
@@ -862,6 +865,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, init
         const cardAttr = card.attr || card.cardAttr || card.attribute || '';
         const charId = getCardCharacterId(card);
         const isWorldLink = overrideConfig.attr === 'wl';
+        const isMemories = overrideConfig.attr === 'memories';
 
         // Resolve card's support unit for VS chars (mirror profile-server logic)
         // Priority: supportUnit field > unit field (converted via UNIT_NAME_TO_KEY)
@@ -897,7 +901,12 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, init
                 isFeatured = false;
             }
         } else if (overrideConfig.unit) {
-            if (charId >= 21) {
+            if (isMemories) {
+                // 총집편: an original unit has only its four members; the VS unit only pure VS cards.
+                isFeatured = charId >= 21
+                    ? overrideConfig.unit === MEMORIES_VS_UNIT.key && (cardSupportUnit === 'none' || !cardSupportUnit)
+                    : ORIGINAL_CHAR_UNIT[charId] === overrideConfig.unit;
+            } else if (charId >= 21) {
                 // 유닛 이벤트의 경우: 서브유닛이 이벤트 유닛과 일치하거나 or 서브유닛이 버추얼 싱어(none)인 경우
                 isFeatured = (cardSupportUnit === overrideConfig.unit || cardSupportUnit === 'none');
             } else {
@@ -909,6 +918,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, init
         // For non-WL events: match by attribute
         const isTypeMatched = isWorldLink
             ? false  // WL: overridden in slotResults (first unique attr per deck)
+            : isMemories ? Boolean(cardAttr)  // 총집편: every attribute matches
             : (overrideConfig.attr ? (cardAttr === overrideConfig.attr) : false);
 
         return { typeMatched: isTypeMatched, featured: isFeatured };
@@ -1099,6 +1109,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, init
         setIsBatchAreaModalOpen(false);
     };
 
+    const isMemories = !isManualEvent && !isWorldLink && eventOverride?.attr === 'memories';
     const slotResults = useMemo(() => {
         if (isWorldLink) {
             // WL: typeMatched = first card per attribute in deck order gets the type bonus
@@ -1118,9 +1129,9 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, init
         return slots.map(slot => ({
             slot,
             rarityOption: MAIN_DECK_RARITY_MAP[slot.rarityKey] || MAIN_DECK_RARITY_MAP[''],
-            bonus: calculateMainDeckSlotBonus(slot, isWorldLink),
+            bonus: calculateMainDeckSlotBonus(slot, isWorldLink, isMemories),
         }));
-    }, [slots, isWorldLink]);
+    }, [slots, isWorldLink, isMemories]);
 
     const mainDeckBonus = useMemo(() => {
         return slotResults.reduce((sum, result) => sum + result.bonus.total, 0);
@@ -1249,8 +1260,9 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, init
                             <div className="ebc-options-row">
                                 {!isManualEvent && (() => {
                                     const autoAttrOption = EVENT_ATTRS.find(a => a.key === autoEventOverride.attr) || null;
+                                    const memoriesSelected = (eventOverride.attr || autoEventOverride.attr) === 'memories';
                                     const autoUnitOption = autoEventOverride.unit
-                                        ? EVENT_UNITS.find(u => u.key === autoEventOverride.unit)
+                                        ? [...EVENT_UNITS, MEMORIES_VS_UNIT].find(u => u.key === autoEventOverride.unit)
                                         : (autoEventOverride.isMix ? { key: 'mix', label: t('support.mix') || '스까' } : null);
                                     return (
                                         <div style={{ display: 'flex', gap: '12px', flex: 1, minWidth: '200px' }}>
@@ -1263,7 +1275,9 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, init
                                                     iconOnly
                                                     autoOption={autoAttrOption}
                                                     onChange={(val) => {
-                                                        setEventOverride(prev => ({ ...prev, attr: val }));
+                                                        // The VS unit only exists for 총집편.
+                                                        setEventOverride(prev => ({ ...prev, attr: val,
+                                                            ...(val !== 'memories' && prev.unit === MEMORIES_VS_UNIT.key ? { unit: '' } : {}) }));
                                                         setIsWorldLink(val === 'wl');
                                                     }}
                                                 />
@@ -1275,7 +1289,8 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, init
                                                     options={EVENT_UNITS}
                                                     assetPath="units"
                                                     iconOnly
-                                                    extraOptions={[{ key: 'mix', label: t('support.mix') || '스까' }]}
+                                                    extraOptions={[...(memoriesSelected || eventOverride.unit === MEMORIES_VS_UNIT.key ? [MEMORIES_VS_UNIT] : []),
+                                                        { key: 'mix', label: t('support.mix') || '스까' }]}
                                                     autoOption={autoUnitOption}
                                                     onChange={updateEventUnit}
                                                 />
@@ -1958,7 +1973,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, init
 
                                 <section className="ebc-area-game-section">
                                     <div className="ebc-area-game-title">
-                                        <span>타입 효과</span>
+                                        <span>{t('support.type_effect')}</span>
                                     </div>
                                     <div className="ebc-area-game-grid attrs" style={{ gridTemplateColumns: '1fr' }}>
                                         <div className="ebc-area-game-pill attr">
@@ -2096,14 +2111,14 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, init
                                 <textarea
                                     readOnly
                                     value={JSON.stringify(areaSettings)}
-                                    style={{ width: '100%', height: '150px', fontSize: '11px', fontFamily: 'monospace', borderRadius: '8px', border: '1px solid #ccc', padding: '8px', boxSizing: 'border-box', whiteSpace: 'pre-wrap', wordBreak: 'break-all', resize: 'none' }}
+                                    style={{ width: '100%', height: '150px', fontSize: '11px', fontFamily: 'inherit', borderRadius: '8px', border: '1px solid #ccc', padding: '8px', boxSizing: 'border-box', whiteSpace: 'pre-wrap', wordBreak: 'break-all', resize: 'none' }}
                                 />
                             </div>
                         </div>
                         <div className="ebc-area-floating-footer" style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '16px 24px 20px', background: 'linear-gradient(to bottom, rgba(240,240,248,0.75), #f0f0f8 42%)', borderBottomLeftRadius: '12px', borderBottomRightRadius: '12px' }}>
                             <div style={{ display: 'flex', gap: '10px', width: '100%' }}>
                                 <button type="button" style={{ flex: 1, minWidth: 0, height: '48px', padding: '0 8px', borderRadius: '999px', background: '#ffffff', color: '#474967', fontSize: '15px', fontWeight: 900, border: 'none', cursor: 'pointer', boxSizing: 'border-box', boxShadow: '0 3px 12px rgba(31,35,60,0.18), inset 0 0 0 1px rgba(31,35,60,0.08)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} onClick={() => {
-                                    navigator.clipboard.writeText(JSON.stringify(areaSettings)).then(() => alert('복사되었습니다.'));
+                                    navigator.clipboard.writeText(JSON.stringify(areaSettings)).then(() => alert(tx('복사되었습니다.')));
                                 }}>
                                     {t('support.text_copy') || '텍스트 복사'}
                                 </button>
@@ -2136,7 +2151,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, init
                                     value={loadJsonText}
                                     onChange={(e) => setLoadJsonText(e.target.value)}
                                     placeholder={t('support.paste_json_placeholder') || '여기에 텍스트를 붙여넣으세요...'}
-                                    style={{ width: '100%', height: '150px', fontSize: '11px', fontFamily: 'monospace', borderRadius: '8px', border: '1px solid #ccc', padding: '8px', boxSizing: 'border-box', whiteSpace: 'pre-wrap', wordBreak: 'break-all', resize: 'none' }}
+                                    style={{ width: '100%', height: '150px', fontSize: '11px', fontFamily: 'inherit', borderRadius: '8px', border: '1px solid #ccc', padding: '8px', boxSizing: 'border-box', whiteSpace: 'pre-wrap', wordBreak: 'break-all', resize: 'none' }}
                                 />
                             </div>
                         </div>
@@ -2157,13 +2172,13 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, init
                                         const parsed = JSON.parse(loadJsonText);
                                         if (parsed && parsed.characters) {
                                             editAreaSettings(mergeAreaSettings(parsed));
-                                            alert('불러왔습니다.');
+                                            alert(tx('불러왔습니다.'));
                                             setIsLoadModalOpen(false);
                                         } else {
-                                            alert('올바른 설정 데이터가 아닙니다.');
+                                            alert(tx('올바른 설정 데이터가 아닙니다.'));
                                         }
                                     } catch (err) {
-                                        alert('JSON 파싱 오류입니다. 텍스트를 확인해주세요.');
+                                        alert(tx('JSON 파싱 오류입니다. 텍스트를 확인해주세요.'));
                                     }
                                 }}>
                                     {t('support.apply') || '적용'}

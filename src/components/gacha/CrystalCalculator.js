@@ -3,9 +3,11 @@ import { useTranslation } from '../../contexts/LanguageContext';
 import { BASIC_PASS_REWARDS, PREMIUM_PASS_REWARDS } from '../../data/passRewards'; // Import data
 import { InputTableWrapper, InputRow } from '../common/InputComponents';
 import { API_BASE_URL, joinUrl } from '../../config/env';
+import { useUiText } from '../../utils/uiText';
 
 const CrystalCalculator = ({ surveyData, setSurveyData }) => {
     const { t } = useTranslation();
+    const tx = useUiText();
 
     // Tooltip state
     const [showTooltip, setShowTooltip] = useState(false);
@@ -825,7 +827,7 @@ const CrystalCalculator = ({ surveyData, setSurveyData }) => {
                                             </div>
                                         )}
                                     </div>
-                                    <span className="text-[10px] text-gray-400">개</span>
+                                    <span className="text-[10px] text-gray-400">{tx('개')}</span>
                                 </div>
                                 {/* Annuity */}
                                 <div className="flex items-center gap-1">
@@ -854,7 +856,7 @@ const CrystalCalculator = ({ surveyData, setSurveyData }) => {
                                             </div>
                                         )}
                                     </div>
-                                    <span className="text-[10px] text-gray-400">개</span>
+                                    <span className="text-[10px] text-gray-400">{tx('개')}</span>
                                 </div>
                             </div>
                         </div>
@@ -1047,7 +1049,7 @@ const CrystalCalculator = ({ surveyData, setSurveyData }) => {
                                         <>
                                             <div className="border-t border-gray-100 my-1"></div>
                                             <div className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 px-1">
-                                                <span>{t('gacha.breakdown.challenge_bonus')} <span className="text-[10px] text-gray-400">(100 × 4.3주)</span></span>
+                                                <span>{t('gacha.breakdown.challenge_bonus')} <span className="text-[10px] text-gray-400">{tx('(100 × 4.3주)')}</span></span>
                                                 <span className="text-indigo-600">+430</span>
                                             </div>
                                         </>
@@ -1071,7 +1073,7 @@ const CrystalCalculator = ({ surveyData, setSurveyData }) => {
                                         <>
                                             <div className="border-t border-gray-100 my-1"></div>
                                             <div className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 px-1">
-                                                <span>{t('gacha.ad_bonus', '광고 보너스')} <span className="text-[10px] text-gray-400">(14.5(기댓값) × {currentMonthInfo.daysInMonth}일)</span></span>
+                                                <span>{t('gacha.ad_bonus', '광고 보너스')} <span className="text-[10px] text-gray-400">{tx('(14.5(기댓값) × {n}일)', { n: currentMonthInfo.daysInMonth })}</span></span>
                                                 <span className="text-indigo-600">~{Math.round(14.5 * currentMonthInfo.daysInMonth).toLocaleString()}</span>
                                             </div>
                                         </>
@@ -1318,7 +1320,7 @@ const CrystalCalculator = ({ surveyData, setSurveyData }) => {
                                                                     <button
                                                                         onClick={() => removeSlot(row.index, slotIndex)}
                                                                         className="w-7 h-7 flex items-center justify-center rounded bg-red-50 text-red-400 hover:bg-red-100 hover:text-red-600 transition-colors shrink-0 ml-auto"
-                                                                        title="삭제"
+                                                                        title={tx('삭제')}
                                                                     >
                                                                         <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" viewBox="0 0 20 20" fill="currentColor">
                                                                             <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />

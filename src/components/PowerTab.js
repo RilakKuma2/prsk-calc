@@ -28,6 +28,7 @@ import {
   getPowerAutoSong,
 } from '../utils/powerAutoSongs';
 import CustomSelectDropdown from './common/CustomSelectDropdown';
+import { useUiText } from '../utils/uiText';
 
 const ENVY_REFRESH_GAUGE = 0.199818182;
 const MY_SEKAI_1PERCENT_STAMINA = 94.3;
@@ -208,6 +209,7 @@ const InternalValueCalculator = ({ t, onClose, onApply, isComparisonMode, isDeta
 
 const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
   const { t, language } = useTranslation();
+  const tx = useUiText();
   const skillPush = surveyData.skillPush === true;
   const firstPick = surveyData.eventFirstPick === true;
   const storedDelayMs = surveyData.eventSkillFeverDelayMs ?? '';
@@ -250,7 +252,9 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
   const setInternalValue = (val) => setSurveyData(prev => ({ ...prev, internalValue: typeof val === 'function' ? val(toInputString(prev.internalValue)) : val }));
 
   const [showMySekaiTable, setShowMySekaiTable] = useState(false);
-  const [showAllSongsTable, setShowAllSongsTable] = useState(false);
+  // null | 'multi' | 'solo' — 두 버튼이 같은 전곡 점수표를 라이브 종류만 바꿔 연다.
+  const [allSongsTableMode, setAllSongsTableMode] = useState(null);
+  const toggleAllSongsTable = (mode) => setAllSongsTableMode(current => (current === mode ? null : mode));
   const [musicMetasLoadVersion, setMusicMetasLoadVersion] = useState(0);
 
   // Detailed Input State
@@ -1069,7 +1073,7 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
                 <td className="pb-1">
                   <div className="flex justify-center gap-4">
                     <div className="text-center">
-                      <span className="text-xs text-gray-500">내 실효치: </span>
+                      <span className="text-xs text-gray-500">{tx('내 실효치:')} </span>
                       <span className="text-xs text-blue-600 font-bold">
                         {Math.floor((() => {
                           const deck = surveyData.unifiedDecks?.deck1 || {};
@@ -1083,7 +1087,7 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
                       </span>
                     </div>
                     <div className="text-center">
-                      <span className="text-xs text-gray-500">내 실효치: </span>
+                      <span className="text-xs text-gray-500">{tx('내 실효치:')} </span>
                       <span className="text-xs text-red-600 font-bold">
                         {Math.floor((() => {
                           const deck = surveyData.unifiedDecks?.deck2 || {};
@@ -1231,8 +1235,7 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
         <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 w-full mb-3">
           <SkillPushControl checked={firstPick}
             onChange={value => setSurveyData(prev => ({ ...prev, eventFirstPick: value }))}
-            label={t('power.first_pick')} helpLabel={t('power.first_pick_help_label')}
-            description={t('power.first_pick_description')} />
+            label={t('power.first_pick')} helpLabel={t('power.first_pick_help_label')} guideMultiFirst />
           <label className="event-skill-delay">
             <span>{t('power.skill_fever_delay')}</span>
             <input type="number" min="0" max="30000" step="1" inputMode="numeric"
@@ -1652,9 +1655,22 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
 
         {/* View All Songs Button - Relocated */}
         <div className="flex flex-col mb-4">
-          <div className="flex justify-end mb-2">
+          <div className="flex justify-end gap-2 mb-2">
             <button
-              onClick={() => setShowAllSongsTable(!showAllSongsTable)}
+              type="button"
+              onClick={() => toggleAllSongsTable('solo')}
+              aria-pressed={allSongsTableMode === 'solo'}
+              className={`calc-score-table-button calc-score-table-button-blue px-4 py-2 text-white text-xs font-bold rounded-lg shadow-sm transition-colors flex items-center gap-1 ${allSongsTableMode === 'solo' ? 'bg-sky-600 hover:bg-sky-700' : 'bg-sky-500 hover:bg-sky-600'}`}
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+              </svg>
+              {t('power.view_solo_scores')}
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleAllSongsTable('multi')}
+              aria-pressed={allSongsTableMode === 'multi'}
               className="calc-score-table-button calc-score-table-button-purple px-4 py-2 bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-bold rounded-lg shadow-sm transition-colors flex items-center gap-1"
             >
               <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1665,7 +1681,8 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
           </div>
 
           <AllSongsTable
-            isVisible={showAllSongsTable}
+            isVisible={allSongsTableMode !== null}
+            isSoloMode={allSongsTableMode === 'solo'}
             skillPush={skillPush}
             language={language}
             power={power}

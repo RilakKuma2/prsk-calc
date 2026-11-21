@@ -2,8 +2,10 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {useAccountState,useAuth,AccountStateConflictDialog} from '../../login';
 import {readStorageItem} from '../../utils/safeStorage';
 import {loadRecognitionState,CHARACTER_PROGRESS_KEY,RECOGNITION_UPDATED,pendingCharacterProgress,projectRecognizedCharacters,markCharacterProgressProjected} from '../../utils/recognitionImport';
+import { useUiText } from '../../utils/uiText';
 
 function ProgressState({runtime,paused,onProgress}){
+    const tx=useUiText();
     const {user}=useAuth(),callback=useRef(onProgress);callback.current=onProgress;
     const storage=useMemo(()=>({...runtime.CHARACTER_PROGRESS_STORAGE,write:value=>{if(JSON.stringify(runtime.CHARACTER_PROGRESS_STORAGE.read())!==JSON.stringify(value))runtime.CHARACTER_PROGRESS_STORAGE.write(value);}}),[runtime]);
     const sync=useAccountState({namespace:storage.namespace,storage,normalize:runtime.normalizeCharacterProgress,validate:value=>Boolean(storage.parse(value)),
@@ -19,7 +21,7 @@ function ProgressState({runtime,paused,onProgress}){
         callback.current(value,fields,entries);
         if(Object.keys(fields).length){markCharacterProgressProjected(value,fields);window.dispatchEvent(new CustomEvent(RECOGNITION_UPDATED,{detail:{kind:'rankDetail'}}));}
     },[paused,value,sync.status]);
-    return <AccountStateConflictDialog open={Boolean(sync.conflict)} title="캐랭 · 챌라 인식 정보" localSummary="이 브라우저" remoteSummary="계정" busy={sync.status==='saving'} onChoose={sync.resolveConflict}/>;
+    return <AccountStateConflictDialog open={Boolean(sync.conflict)} title={tx('캐랭 · 챌라 인식 정보')} localSummary={tx('이 브라우저')} remoteSummary={tx('계정')} busy={sync.status==='saving'} onChoose={sync.resolveConflict}/>;
 }
 export default function CharacterProgressSync(props){
     const {user}=useAuth(),[runtime,setRuntime]=useState(null),[active,setActive]=useState(()=>Boolean(readStorageItem(CHARACTER_PROGRESS_KEY)));

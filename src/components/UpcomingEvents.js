@@ -4,6 +4,7 @@ import { useTranslation } from '../contexts/LanguageContext';
 import AnniversaryShop from './AnniversaryShop';
 import EventHeaderBanner from './EventHeaderBanner';
 import './EventHeaderBanner.css';
+import { translateUiText } from '../utils/uiText';
 
 export const getUpcomingBirthdays = () => {
     const today = new Date();
@@ -114,8 +115,8 @@ const UpcomingEvents = ({ children = null, calendarAction = null, onCalendarOpen
                                         type="button"
                                         className="calc-amatsuyu-close"
                                         onClick={() => setIsVisible(false)}
-                                        aria-label={language === 'ja' ? '誕生日・あまつゆ通知を閉じる' : '생일·아마츠유 알림 닫기'}
-                                        title={language === 'ja' ? '閉じる' : '닫기'}
+                                        aria-label={translateUiText(language, '생일·아마츠유 알림 닫기')}
+                                        title={translateUiText(language, '닫기')}
                                     >
                                         <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                                             <line x1="18" y1="6" x2="6" y2="18" />

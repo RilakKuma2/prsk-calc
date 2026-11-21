@@ -1,6 +1,7 @@
 import React from 'react';
 import CustomSelectDropdown from './CustomSelectDropdown';
 import { useTranslation } from '../../contexts/LanguageContext';
+import { useUiText } from '../../utils/uiText';
 
 export const SectionHeaderRow = ({ label, spacer, extraHeader }) => (
     <tr>
@@ -28,6 +29,7 @@ export const InputTableWrapper = ({ children, alignLeft = false, className = "" 
 
 export const InputRow = ({ label, value, onChange, type = "number", min, max, suffix, suffixB, className = "", onFocus, onBlur, spacer, placeholder, placeholderB, comparisonMode, valueB, onChangeB, showLabels, tabIndexA, tabIndexB, loaded, autoFocus }) => {
     const { t } = useTranslation();
+    const tx = useUiText();
     return (
         <tr>
             <td className="text-right pr-2 py-0" style={{ verticalAlign: 'middle' }}>
@@ -40,7 +42,7 @@ export const InputRow = ({ label, value, onChange, type = "number", min, max, su
                         <div
                             className="deck-loaded-control w-28 text-center bg-indigo-50 rounded-lg px-2 py-1.5 text-indigo-700 font-medium cursor-pointer hover:bg-indigo-100 transition-colors"
                             onClick={loaded.onEdit || loaded.onClear}
-                            title="클릭하여 직접 입력"
+                            title={tx('클릭하여 직접 입력')}
                         >
                             {value}{suffix && <span className="text-xs ml-0.5">{suffix}</span>}
                         </div>

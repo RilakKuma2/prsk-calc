@@ -12,6 +12,7 @@ import {
   removeStorageItem,
   writeStorageItem,
 } from './safeStorage';
+import { uiText } from './uiText';
 
 export const MANUAL_SAVE_STORAGE_KEY = 'prskCalcManualSavedSnapshotV2';
 
@@ -99,7 +100,7 @@ export const restoreManualStorageEntries = (rawEntries) => {
   try {
     storage = window.localStorage;
   } catch (error) {
-    throw new Error('로컬 저장소에 접근할 수 없습니다.', { cause: error });
+    throw new Error(uiText(uiText('로컬 저장소에 접근할 수 없습니다.')), { cause: error });
   }
 
   const previousEntries = {};
@@ -164,10 +165,10 @@ export const restoreManualSaveSnapshot = (rawSnapshot) => {
 
   try {
     restoreManualStorageEntries(snapshot.entries);
-    if (!writeStorageItem(TAB_TIMES_KEY, JSON.stringify(snapshot.tabUpdatedAt))) throw new Error('수정 시각을 저장하지 못했습니다.');
+    if (!writeStorageItem(TAB_TIMES_KEY, JSON.stringify(snapshot.tabUpdatedAt))) throw new Error(uiText(uiText('수정 시각을 저장하지 못했습니다.')));
     if (snapshot.mysekai && typeof window !== 'undefined') {
       if (!mysekaiStorage.write(snapshot.mysekai) || !writeStorageItem(MYSEKAI_DIRTY_KEY, '1')) {
-        throw new Error('로컬 저장소에 불러온 데이터를 저장하지 못했습니다.');
+        throw new Error(uiText(uiText('로컬 저장소에 불러온 데이터를 저장하지 못했습니다.')));
       }
     }
   } catch (error) {

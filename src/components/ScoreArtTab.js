@@ -296,7 +296,7 @@ const ScoreArtTab = ({ surveyData, setSurveyData }) => {
                     {/* Calculated Gap Display */}
                     <div className="bg-white rounded-xl border border-gray-200 py-3 text-center animate-fade-in-up shadow-sm flex items-center justify-center gap-2">
                         <span className="text-gray-500 text-sm font-bold">{t('score_art.earned_points')}</span>
-                        <span className="text-indigo-600 text-sm font-bold font-mono">
+                        <span className="text-indigo-600 text-sm font-bold tabular-nums">
                             {calculatedGap.toLocaleString()} pt
                         </span>
                     </div>
@@ -480,7 +480,7 @@ const ScoreArtTab = ({ surveyData, setSurveyData }) => {
                                                         <tr key={`${idx}-${subIdx}`} className="hover:bg-gray-50 transition-colors">
                                                             <td className="px-4 py-3 text-center text-gray-700">{d.energy}</td>
                                                             <td className="px-4 py-3 text-center text-gray-700">{sub.bonus}%</td>
-                                                            <td className="px-4 py-3 text-right text-indigo-600 font-bold font-mono">
+                                                            <td className="px-4 py-3 text-right text-indigo-600 font-bold tabular-nums">
                                                                 {sub.minScore.toLocaleString()} ~ {sub.maxScore.toLocaleString()}
                                                             </td>
                                                         </tr>

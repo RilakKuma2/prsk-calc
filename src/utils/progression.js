@@ -1,4 +1,5 @@
 import { isRegularSong } from './songAvailability.js';
+import { uiText } from './uiText';
 
 // JP game calendar (UTC+9). Each date includes its one available challenge play.
 export const DAY_MS = 86_400_000;
@@ -30,7 +31,7 @@ export function challengePoints(score, pass = true) {
 
 export function advanceChallenge(stages, gainedPoints, startRank = 151) {
     const rows = [...stages].sort((a, b) => a.rank - b.rank);
-    if (!rows.some(row => row.rank === startRank)) throw new Error('챌린지 스테이지 데이터가 오래되었습니다.');
+    if (!rows.some(row => row.rank === startRank)) throw new Error(uiText(uiText('챌린지 스테이지 데이터가 오래되었습니다.')));
     let rank = startRank, remaining = Math.max(0, gainedPoints);
     let exp = rows.filter(row => row.rank < startRank).reduce((sum, row) => sum + row.completeStageCharacterExp, 0);
     for (const row of rows.filter(row => row.rank >= startRank)) {
@@ -59,7 +60,7 @@ export function expandMissionParameters(rows, isEx = false) {
 // The same catalog powers automatic availability and manual theory-deck settings.
 export function commonAreaEffect(catalog, requestedLevel) {
     const group = catalog.groups.find(g => g.category === 'common');
-    if (!group) throw new Error('공용 에어리어 데이터가 없습니다.');
+    if (!group) throw new Error(uiText(uiText('공용 에어리어 데이터가 없습니다.')));
     const level = Math.min(Math.max(...group.rows.map(row => row.level)), Math.max(0, Math.trunc(Number(requestedLevel) || 0)));
     const row = group.rows.find(row => row.level === level);
     return { level, bonus: row?.effects.find(e => e.target === 'all')?.bonus[0] || 0,
@@ -112,7 +113,7 @@ export function prepareCommonAreaAvailability(data) {
         return lo;
     };
     const group = catalog.groups.find(g => g.category === 'common');
-    if (!group) throw new Error('공용 에어리어 데이터가 없습니다.');
+    if (!group) throw new Error(uiText(uiText('공용 에어리어 데이터가 없습니다.')));
     const totals = { '283': 0, '284': 0 };
     const costs = [...group.rows].sort((a, b) => a.level - b.level).map(row => {
         for (const cost of row.costs) if (cost.resource in totals) totals[cost.resource] += cost.quantity;

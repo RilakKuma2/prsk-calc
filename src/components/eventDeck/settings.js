@@ -13,8 +13,10 @@ export const EVENT_DECK_UNITS = ['vs', 'leoneed', 'mmj', 'vbs', 'wxs', 'niigo'];
 export const EVENT_DECK_ORIGINAL_UNITS = EVENT_DECK_UNITS.slice(1);
 export const EVENT_DECK_ATTRIBUTES = ['cool', 'pure', 'mysterious', 'happy', 'cute'];
 // Event modes are separate from real attributes/units used by area inputs.
-export const EVENT_DECK_EVENT_ATTRIBUTES = [...EVENT_DECK_ATTRIBUTES, 'wl'];
-export const EVENT_DECK_EVENT_UNITS = [...EVENT_DECK_ORIGINAL_UNITS, 'mix'];
+// 'memories' (총집편) gives every attribute the attribute bonus and the chosen
+// unit's members the full character+attribute bonus. Its VS unit is pure VS.
+export const EVENT_DECK_EVENT_ATTRIBUTES = [...EVENT_DECK_ATTRIBUTES, 'wl', 'memories'];
+export const EVENT_DECK_EVENT_UNITS = [...EVENT_DECK_ORIGINAL_UNITS, 'vs', 'mix'];
 const originalUnit = id => EVENT_DECK_UNITS[1 + Math.floor((Number(id) - 1) / 4)];
 const finite = (value, fallback) => value !== '' && value != null && Number.isFinite(Number(value)) ? Number(value) : fallback;
 export const resolveEventDeckSupportBonus = value => Math.max(0, Math.min(EVENT_DECK_SUPPORT_THEORY, finite(value, DEFAULT_EVENT_DECK_SUPPORT_BONUS)));
@@ -42,7 +44,10 @@ export function changeEventDeckUnit(input, eventUnit) {
     return { ...input, eventUnit, ...(eventUnit === 'mix' ? {} : { eventCharacters: {}, eventCharacterOrder: [] }) };
 }
 export function changeEventDeckAttribute(input, eventAttribute) {
-    return { ...input, ...resolveEventDeckControls({ ...input, eventAttribute }) };
+    const next = { ...input, eventAttribute };
+    // The VS unit only exists for 총집편; other explicit modes drop it.
+    if (eventAttribute && eventAttribute !== 'memories' && next.eventUnit === 'vs') next.eventUnit = '';
+    return { ...input, ...resolveEventDeckControls(next) };
 }
 export function toggleEventDeckCharacter(input, characterId) {
     const controls = resolveEventDeckControls({ ...input, eventUnit: 'mix' }), key = String(characterId);
