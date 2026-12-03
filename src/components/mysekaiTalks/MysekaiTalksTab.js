@@ -370,8 +370,12 @@ export const MysekaiTalksView = ({
     const audio = createVoiceAudio(getTalkVoiceUrl(lua, voiceName));
     audioRef.current = audio;
     setPlayingVoiceName(voiceName);
-    audio.onended = stopAudio;
-    audio.play().catch(() => {
+    audio.onended = () => {
+      if (audioRef.current === audio) stopAudio();
+    };
+    audio.play().catch(error => {
+      if (audioRef.current !== audio || error?.name === 'AbortError') return;
+      if (voiceErrorTimerRef.current !== null) window.clearTimeout(voiceErrorTimerRef.current);
       setVoiceErrorName(voiceName);
       setPlayingVoiceName(null);
       voiceErrorTimerRef.current = window.setTimeout(() => {
@@ -400,6 +404,7 @@ export const MysekaiTalksView = ({
     dialogueAbortRef.current?.abort();
     otherDialogueAbortRef.current?.abort();
     audioRef.current?.pause();
+    audioRef.current = null;
     if (voiceErrorTimerRef.current !== null) window.clearTimeout(voiceErrorTimerRef.current);
   }, []);
   useEffect(() => {

@@ -3,7 +3,7 @@ import { InputTableWrapper, InputRow, SelectRow } from './common/InputComponents
 import CustomSelectDropdown from './common/CustomSelectDropdown';
 import { kizunaData } from '../data/kizunaData';
 import { useTranslation } from '../contexts/LanguageContext';
-import playerLevelData from '../data/player_levels.json';
+import { getLevelUpEnergy, PLAYER_EXP_MULTIPLIERS } from '../utils/playerLevelCalculator';
 import {
   createKizunaPresets,
   getActiveKizunaPreset,
@@ -12,15 +12,6 @@ import {
   selectKizunaPreset,
   updateActiveKizunaPreset,
 } from '../utils/kizunaPresets';
-
-const findPlayerLevelInfo = (level) => playerLevelData.find(d => {
-  if (d.range === String(level)) return true;
-  if (d.range.includes('~')) {
-    const [min, max] = d.range.split('~').map(Number);
-    return level >= min && level <= max;
-  }
-  return false;
-});
 
 const KizunaTab = ({ surveyData, setSurveyData }) => {
   const { t } = useTranslation();
@@ -86,7 +77,9 @@ const KizunaTab = ({ surveyData, setSurveyData }) => {
     const currentExpVal = parseInt(currentExp || '159027');
     const targetLevelVal = parseInt(targetLevel || '125');
     const rankVal = parseInt(rank);
-    const firesVal = parseInt(fires);
+    // Saved presets store the EXP multiplier, including older presets.
+    const kizunaMultiplier = Number(fires);
+    const energy = PLAYER_EXP_MULTIPLIERS.indexOf(kizunaMultiplier);
     const resetCalculatedResults = () => {
       setNeededExp(0);
       setNeededRounds(0);
@@ -96,7 +89,7 @@ const KizunaTab = ({ surveyData, setSurveyData }) => {
       setAdjustedDays(0);
     };
 
-    if (isNaN(currentLevelVal) || isNaN(currentExpVal) || isNaN(targetLevelVal) || isNaN(rankVal) || isNaN(firesVal)) {
+    if (![currentLevelVal, currentExpVal, targetLevelVal, rankVal].every(Number.isFinite) || rankVal <= 0 || energy < 0) {
       setErrorMessage(t('kizuna.error_input'));
       resetCalculatedResults();
       return;
@@ -125,96 +118,35 @@ const KizunaTab = ({ surveyData, setSurveyData }) => {
     const targetCumulativeExp = targetData.누적EXP;
 
     const needed = targetCumulativeExp - currentCumulativeExp;
-    const perRound = rankVal * firesVal;
+    const perRound = rankVal * kizunaMultiplier;
     const rounds = Math.ceil(needed / perRound);
 
     setNeededExp(needed);
     setExpPerRound(perRound);
     setNeededRounds(rounds);
 
-    // 기본 자연불 소요일 계산 (5불 기준)
-    let baseNaturalFiresDays = 0;
-    if (rankVal > 0) {
-      baseNaturalFiresDays = Math.ceil(needed / rankVal / 5 / 58);
-    }
-    setNaturalFiresDays(baseNaturalFiresDays);
+    const requiredEnergy = rounds * energy;
+    const dailyEnergy = 58;
+    const baseDays = Math.ceil(requiredEnergy / dailyEnergy);
+    setNaturalFiresDays(baseDays);
 
-    // 렙업불 시뮬레이션 (토글이 활성화되어 있고 입력값이 있을 때만)
-    let calculatedLevelUpFire = 0;
-    let calculatedAdjustedDays = baseNaturalFiresDays;
-
-    if (levelUpEnabled && playerLevel && playerRemainingExp && baseNaturalFiresDays > 0) {
-      // 플레이어 랭크 별 XP
-      let rankExpBonus = 1600; // S
-      if (playerLiveRank === 'A') rankExpBonus = 1400;
-      if (playerLiveRank === 'B') rankExpBonus = 1200;
-      if (playerLiveRank === 'C') rankExpBonus = 1000;
-
-      const fireConsumption = firesVal;
-
-      // 반복적으로 보정일수 계산 (렙업불로 총 불이 증가하면 일수가 줄어들 수 있음)
-      let prevAdjustedDays = baseNaturalFiresDays;
-      for (let iteration = 0; iteration < 10; iteration++) {
-        const totalNaturalFire = prevAdjustedDays * 58;
-
-        let simFire = totalNaturalFire;
-        let simLevel = parseInt(playerLevel);
-        let simExp = parseInt(playerRemainingExp);
-        let tempLevelUpFire = 0;
-
-        let safeGuard = 0;
-        const MAX_LOOPS = 5000;
-
-        while (simFire >= fireConsumption && safeGuard < MAX_LOOPS) {
-          safeGuard++;
-
-          const xpPerRun = fireConsumption * rankExpBonus;
-          if (xpPerRun === 0) break;
-
-          const runsToLevel = Math.ceil(simExp / xpPerRun);
-          const fireNeeded = runsToLevel * fireConsumption;
-
-          if (simFire >= fireNeeded) {
-            simFire -= fireNeeded;
-            const xpGained = runsToLevel * xpPerRun;
-            const overflow = xpGained - simExp;
-
-            simLevel++;
-            tempLevelUpFire += 10;
-            simFire += 10;
-
-            const levelData = findPlayerLevelInfo(simLevel);
-
-            if (levelData && levelData.exp) {
-              simExp = levelData.exp - overflow;
-              if (simExp <= 0) simExp = 1;
-            } else {
-              simExp = 999999999;
-            }
-          } else {
-            break;
-          }
-        }
-
-        calculatedLevelUpFire = tempLevelUpFire;
-
-        // 렙업불 포함 총 불로 보정 일수 재계산
-        const totalFireWithLevelUp = needed / rankVal / 5; // 필요 불
-        const dailyFireWithLevelUp = 58 + (tempLevelUpFire / prevAdjustedDays); // 하루 평균 불
-        const newAdjustedDays = Math.ceil(totalFireWithLevelUp / dailyFireWithLevelUp);
-
-        if (newAdjustedDays >= prevAdjustedDays || newAdjustedDays < 1) {
-          calculatedAdjustedDays = prevAdjustedDays;
-          break;
-        }
-
-        prevAdjustedDays = newAdjustedDays;
-        calculatedAdjustedDays = newAdjustedDays;
+    let adjustedDays = baseDays;
+    let bonus = 0;
+    if (levelUpEnabled && playerLevel && playerRemainingExp && rounds > 0 && Number.isSafeInteger(baseDays)) {
+      const bonusAtDay = days => getLevelUpEnergy(days * dailyEnergy, energy, playerLiveRank,
+        playerLevel, playerRemainingExp, rounds);
+      let first = 0;
+      let last = baseDays;
+      while (first < last) {
+        const day = first + Math.floor((last - first) / 2);
+        if (day * dailyEnergy + bonusAtDay(day) >= requiredEnergy) last = day;
+        else first = day + 1;
       }
+      adjustedDays = first;
+      bonus = bonusAtDay(adjustedDays);
     }
-
-    setLevelUpFire(calculatedLevelUpFire);
-    setAdjustedDays(calculatedAdjustedDays);
+    setLevelUpFire(bonus);
+    setAdjustedDays(adjustedDays);
     setErrorMessage('');
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -286,19 +218,9 @@ const KizunaTab = ({ surveyData, setSurveyData }) => {
           label={t('kizuna.live_bonus')}
           value={fires}
           onChange={e => setFires(e.target.value)}
-          options={[
-            { value: "1", label: "0" },
-            { value: "5", label: "1" },
-            { value: "10", label: "2" },
-            { value: "15", label: "3" },
-            { value: "20", label: "4" },
-            { value: "25", label: "5" },
-            { value: "26", label: "6" },
-            { value: "27", label: "7" },
-            { value: "28", label: "8" },
-            { value: "29", label: "9" },
-            { value: "30", label: "10" },
-          ]}
+          options={PLAYER_EXP_MULTIPLIERS.map((multiplier, energy) => ({
+            value: String(multiplier), label: String(energy),
+          }))}
         />
       </InputTableWrapper>
 

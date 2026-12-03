@@ -28,10 +28,16 @@ replacing either folder. Local admin, forks and archived sites are not sync targ
 From `sekai-statics`, run `node --test tests/sharedLoginPortability.test.js` to
 check internal dependencies and, when the sibling checkout exists, file equality.
 
-## Account-state compression
+## Account-state sync and compression
 
-Only network saves use `stateCodecClient.js` and its lazy browser Worker. Local
-adapters, polling and autosave delays stay unchanged. Gzip is used above 8 KiB
+Each namespace records the account that owns its local data. When accounts switch,
+the hook restores the target account's state, including an empty state, before
+autosave resumes. Pending edits are kept under the previous owner's ID. Saves
+include the last server revision. A conflict uses the host's merge rules or asks
+the user to choose, with at most three writes per attempt. Optional local polling
+pauses while the hook is disabled or the page is hidden.
+
+Only network saves use `stateCodecClient.js` and its lazy browser Worker. Gzip is used above 8 KiB
 when it saves at least 10%; one Worker processes at most four retained jobs and
 terminates after 30 seconds idle. Unsupported/blocked Workers save plain JSON.
 Hidden-page flushes also save JSON directly without waiting for Worker startup.

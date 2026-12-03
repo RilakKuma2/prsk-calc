@@ -5,7 +5,7 @@ import { readStorageItem } from '../../utils/safeStorage';
 import { AREA_EFFECTS_KEY, SIMULATOR_AREA_EDITED, SIMULATOR_AREA_OPENED } from '../../utils/simulatorArea';
 import { loadRecognitionState, projectRecognizedAreas, RECOGNITION_UPDATED } from '../../utils/recognitionImport';
 
-function SharedAreaState({ runtime, paused }) {
+function SharedAreaState({ runtime, paused, localPollMs }) {
     const { t } = useTranslation();
     const { user } = useAuth();
     const storage = useMemo(() => ({ ...runtime.AREA_STORAGE, write: value => {
@@ -23,7 +23,7 @@ function SharedAreaState({ runtime, paused }) {
                 effects[key] = Math.max(0, effects[key] + common - (source.multiUnit || 0));
             }
             return runtime.normalizeAreaEffects({ effects });
-        }, enabled: !paused, saveDelayMs: 1000, localPollMs: 500, refreshOnFocus: true, flushOnHide: true,
+        }, enabled: !paused, saveDelayMs: 1000, localPollMs, refreshOnFocus: true, flushOnHide: true,
     });
     const { setValue, acceptExternalSave, value } = sync;
     useEffect(() => {
@@ -45,7 +45,7 @@ function SharedAreaState({ runtime, paused }) {
 
 // Keep the existing account hook alive after the simulator closes. The shared
 // recognition module is loaded only after area data or the simulator is used.
-export default function AreaSettingsSync({ paused = false, activate = false }) {
+export default function AreaSettingsSync({ paused = false, activate = false, localPollMs }) {
     const [active, setActive] = useState(() => activate || Boolean(readStorageItem(AREA_EFFECTS_KEY)));
     const [runtime, setRuntime] = useState(null);
     useEffect(() => {
@@ -57,5 +57,5 @@ export default function AreaSettingsSync({ paused = false, activate = false }) {
         window.addEventListener('area-recognition-saved', load);
         return () => { live = false; window.removeEventListener(SIMULATOR_AREA_EDITED, load); window.removeEventListener(SIMULATOR_AREA_OPENED, load); window.removeEventListener('area-recognition-saved', load); };
     }, [active]);
-    return runtime ? <SharedAreaState runtime={runtime} paused={paused} /> : null;
+    return runtime ? <SharedAreaState runtime={runtime} paused={paused} localPollMs={localPollMs} /> : null;
 }

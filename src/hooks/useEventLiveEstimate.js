@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getMusicMetas } from '../utils/dataLoader';
-import { calculateEventLiveEstimate, calculateShopPointsEstimate } from '../utils/eventLiveEstimate';
+import { calculateEventLiveEstimate, calculateShopPointsEstimate, getEventLiveAutoDeck } from '../utils/eventLiveEstimate';
 import { uiText } from '../utils/uiText';
 
 export default function useEventLiveEstimate(data, bonus) {
@@ -12,9 +12,12 @@ export default function useEventLiveEstimate(data, bonus) {
     return () => { active = false; };
   }, []);
   const { power, effi, shopEffi, internalValue, isDetailedInput, detailedSkills, eventLiveSong, skillPush } = data;
-  const points = useMemo(() => loaded ? calculateEventLiveEstimate({ power, effi, shopEffi, internalValue, isDetailedInput, detailedSkills, eventLiveSong, skillPush }, bonus) : null,
-    [loaded, bonus, power, effi, shopEffi, internalValue, isDetailedInput, detailedSkills, eventLiveSong, skillPush]);
-  const shopPoints = useMemo(() => loaded ? calculateShopPointsEstimate({ power, effi, shopEffi, internalValue, isDetailedInput, detailedSkills, eventLiveSong, skillPush }, bonus) : null,
-    [loaded, bonus, power, effi, shopEffi, internalValue, isDetailedInput, detailedSkills, eventLiveSong, skillPush]);
+  const autoDeck = getEventLiveAutoDeck(data);
+  const estimates = useMemo(() => {
+    if (!loaded) return { points: null, shopPoints: null };
+    const input = { power, effi, shopEffi, internalValue, isDetailedInput, detailedSkills, eventLiveSong, skillPush, autoDeck };
+    return { points: calculateEventLiveEstimate(input, bonus), shopPoints: calculateShopPointsEstimate(input, bonus) };
+  }, [loaded, bonus, power, effi, shopEffi, internalValue, isDetailedInput, detailedSkills, eventLiveSong, skillPush, autoDeck]);
+  const { points, shopPoints } = estimates;
   return { points, shopPoints, error: error || (loaded && points === null ? uiText(uiText('선택한 곡의 계산 데이터가 없습니다.')) : ''), loading: !loaded && !error };
 }

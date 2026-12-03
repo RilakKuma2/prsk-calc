@@ -1,12 +1,15 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useEffectEvent, useId, useMemo, useRef } from 'react';
 import { calculateScoreRange } from '../utils/calculator';
-import { buildMusicMetaLookup, getSongOptions, getMusicMetas, normalizeSearchText } from '../utils/dataLoader';
+import { buildMusicMetaLookup, getSongOptions, getSongUnitsById, getMusicMetas, normalizeSearchText } from '../utils/dataLoader';
 import { LiveType, EventCalculator, EventType } from 'sekai-calculator';
 import { useTranslation } from '../contexts/LanguageContext';
 import { getAutoEventPointMultiplier, getEventPointMultiplier } from '../utils/autoEnergy';
 import { isAutoSongExcluded, keepBestAutoSongPerWholeSecond } from '../utils/autoSongSelection';
 import { readStorageItem, writeStorageItem } from '../utils/safeStorage';
 import { useUiText } from '../utils/uiText';
+import CustomSelectDropdown from './common/CustomSelectDropdown';
+import CardFilterBar from './eventDeck/common/CardFilterBar';
+import { areaLabel, unitLogoByKey } from './eventDeck/metadata';
 
 // 솔로 시속 전용: 곡 길이에 더하는 로딩·결과 화면 시간(초).
 const SOLO_PLAY_EXTRA_SECONDS = 27;
@@ -14,6 +17,7 @@ const SOLO_PLAY_EXTRA_SECONDS = 27;
 const SOLO_PLAY_EXTRA_SECONDS_LEGACY_DEFAULT = '17';
 const SOLO_PLAY_EXTRA_SECONDS_MAX = 600;
 const SOLO_PLAY_EXTRA_STORAGE_KEY = 'soloPlayExtraSeconds';
+const DECK_REFRESH_DELAY_MS = 3000;
 
 // 솔로 표에서 최고 난이도 행과 별도로 한 번 더 보여줄 채보 (Sage NORMAL, 로앤파 HARD).
 const SOLO_PINNED_CHARTS = [
@@ -23,13 +27,21 @@ const SOLO_PINNED_CHARTS = [
 
 // 멀티·솔로 표의 최대 플레이 레벨(비우면 제한 없음).
 const MAX_LEVEL_STORAGE_KEY = 'allSongsMaxLevel';
-const MAX_LEVEL_LIMIT = 99;
+const MIN_LEVEL_OPTION = 15;
+const MAX_LEVEL_OPTION = 34;
+const MAX_LEVEL_OPTIONS = [
+    { value: '', label: '-' },
+    ...Array.from({ length: MAX_LEVEL_OPTION - MIN_LEVEL_OPTION + 1 }, (_, index) => {
+        const level = MAX_LEVEL_OPTION - index;
+        return { value: level, label: String(level) };
+    }),
+];
 
 const normalizeMaxLevel = (value) => {
     if (value === '' || value === null || value === undefined) return null;
     const parsed = Math.floor(Number(value));
     if (!Number.isFinite(parsed) || parsed <= 0) return null;
-    return Math.min(MAX_LEVEL_LIMIT, parsed);
+    return Math.min(MAX_LEVEL_OPTION, Math.max(MIN_LEVEL_OPTION, parsed));
 };
 
 const normalizeSoloPlayExtraSeconds = (value) => {
@@ -69,34 +81,69 @@ const UNIT_COLORS = {
     'none': '#999999',                   // Other/Instrumental
 };
 
+const SONG_UNIT_KEYS = {
+    'L/n': 'leoneed',
+    MMJ: 'mmj',
+    VBS: 'vbs',
+    WxS: 'wxs',
+    N25: 'niigo',
+    VS: 'vs',
+};
+const SONG_UNIT_FILTER_OPTIONS = {
+    UNITS: [
+        ...Object.entries(SONG_UNIT_KEYS).map(([value, key]) => ({
+            value, label: key === 'vs' ? '버추얼 싱어' : areaLabel(`unit:${key}`), logo: unitLogoByKey[key],
+        })),
+        { value: 'Oth', label: '기타' },
+    ],
+};
+
 const getAverageEventPoint = (minEP, maxEP) => Math.round((minEP + maxEP) / 2);
 
 const AllSongsTable = ({
-    isVisible,
+    isVisible: isOpen,
+    isActive = true,
     language,
     power,
     effi,
     skills,
+    maxSkills,
     isAutoMode = false,
     // 솔로 라이브 기준(멀티와 같은 5불, 솔로 기본점·스킬 계수·EP 공식)으로 계산한다.
     isSoloMode = false,
     energyUsed = 1,
     skillPush = false,
 }) => {
+    const isVisible = isOpen && isActive;
     const { t } = useTranslation();
     const tx = useUiText();
     const [results, setResults] = useState([]);
     const [isCalculating, setIsCalculating] = useState(false);
     const [expandedRow, setExpandedRow] = useState(null);
     const [currentPage, setCurrentPage] = useState(1);
-    const [usedParams, setUsedParams] = useState(null); // { power, effi, skillLeader }
+    const resultsBeforePause = useRef(null);
+    const [usedParams, setUsedParams] = useState(null);
+    const parsedPower = parseFloat(power);
+    const basePower = Number.isNaN(parsedPower) ? 255000 : parsedPower;
+    const finalPower = basePower > 0 && basePower < 1000 ? basePower * 10000 : basePower;
+    const parsedEffi = parseFloat(effi);
+    const finalEffi = Number.isNaN(parsedEffi) ? 250 : parsedEffi;
+    const liveType = isAutoMode ? LiveType.AUTO : isSoloMode ? LiveType.SOLO : LiveType.MULTI;
+    const deckKey = JSON.stringify([finalPower, finalEffi, skills, maxSkills]);
+    const [appliedDeck, setAppliedDeck] = useState(null);
+    const needsInitialDeck = appliedDeck?.liveType !== liveType;
+    const calculationDeckKey = needsInitialDeck ? deckKey : appliedDeck.deckKey;
+    const deckChangePending = calculationDeckKey !== deckKey;
     const [targetDifficulty, setTargetDifficulty] = useState('best'); // 'best', 'easy', ...
     const [sortOrder, setSortOrder] = useState('desc'); // 'desc' or 'asc'
     const [sortKey, setSortKey] = useState('maxEP'); // 'maxEP' or 'length'
     const [isDropdownOpen, setIsDropdownOpen] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [isSearchOpen, setIsSearchOpen] = useState(false);
-    const [isEfficiencyOrder, setIsEfficiencyOrder] = useState(true);
+    const [hideInefficientSongs, setHideInefficientSongs] = useState(true);
+    const [isEfficiencyFilterPaused, setIsEfficiencyFilterPaused] = useState(false);
+    const isEfficiencyOrder = hideInefficientSongs && !isEfficiencyFilterPaused;
+    const efficiencyNoteId = useId();
     const [soloPlayExtraSeconds, setSoloPlayExtraSeconds] = useState(
         () => {
             const stored = readStorageItem(SOLO_PLAY_EXTRA_STORAGE_KEY);
@@ -107,9 +154,9 @@ const AllSongsTable = ({
         },
     );
     const normalizedSoloPlayExtraSeconds = normalizeSoloPlayExtraSeconds(soloPlayExtraSeconds);
-    const [maxLevelInput, setMaxLevelInput] = useState(() => readStorageItem(MAX_LEVEL_STORAGE_KEY) ?? '');
+    const [selectedMaxLevel, setSelectedMaxLevel] = useState(() => normalizeMaxLevel(readStorageItem(MAX_LEVEL_STORAGE_KEY)));
     // 오토 표는 레벨 제한과 무관하다.
-    const maxLevel = isAutoMode ? null : normalizeMaxLevel(maxLevelInput);
+    const maxLevel = isAutoMode ? null : selectedMaxLevel;
 
     useEffect(() => {
         if (isAutoMode) return;
@@ -120,9 +167,18 @@ const AllSongsTable = ({
         writeStorageItem(SOLO_PLAY_EXTRA_STORAGE_KEY, String(normalizedSoloPlayExtraSeconds));
     }, [normalizedSoloPlayExtraSeconds]);
     const [show3DOnly, setShow3DOnly] = useState(false);
+    const [selectedUnits, setSelectedUnits] = useState([]);
+    const [songUnitsById, setSongUnitsById] = useState(null);
+    useEffect(() => {
+        if (!isVisible || songUnitsById) return;
+        let cancelled = false;
+        getSongUnitsById().then(units => {
+            if (!cancelled) setSongUnitsById(units);
+        });
+        return () => { cancelled = true; };
+    }, [isVisible, songUnitsById]);
     const [songOptions, setSongOptions] = useState([]);
     const [musicMetas, setMusicMetas] = useState([]);
-    const refreshTimerRef = useRef(null);
     const musicMetaLookup = useMemo(() => buildMusicMetaLookup(musicMetas), [musicMetas]);
     const normalizedSearchQuery = useMemo(() => normalizeSearchText(searchQuery), [searchQuery]);
 
@@ -148,11 +204,19 @@ const AllSongsTable = ({
     }, [isVisible, songOptions.length, musicMetas.length]);
 
     useEffect(() => {
-        if (isVisible && songOptions.length > 0 && musicMetaLookup.size > 0) {
-            handleRefresh();
+        if (!isVisible) {
+            setAppliedDeck(null);
+            return;
         }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isVisible, targetDifficulty, songOptions, musicMetaLookup, energyUsed, isAutoMode, isSoloMode, skillPush, maxLevel]);
+        if (needsInitialDeck) {
+            setAppliedDeck({ liveType, deckKey });
+            return;
+        }
+        if (!deckChangePending) return;
+
+        const timer = window.setTimeout(() => setAppliedDeck({ liveType, deckKey }), DECK_REFRESH_DELAY_MS);
+        return () => window.clearTimeout(timer);
+    }, [isVisible, liveType, deckKey, needsInitialDeck, deckChangePending]);
 
     // Reset pagination when search query changes
     useEffect(() => {
@@ -195,6 +259,14 @@ const AllSongsTable = ({
 
         if (show3DOnly) {
             finalResults = finalResults.filter(row => row.mv === 3);
+        }
+
+        if (selectedUnits.length) {
+            finalResults = finalResults.filter(row => {
+                const units = songUnitsById?.get(Number(row.id));
+                if (units) return units.some(unit => selectedUnits.includes(unit));
+                return selectedUnits.includes(Object.hasOwn(SONG_UNIT_KEYS, row.unit) ? row.unit : 'Oth');
+            });
         }
 
         if (isAutoMode && isEfficiencyOrder) {
@@ -254,85 +326,18 @@ const AllSongsTable = ({
         }
 
         return finalResults;
-    }, [soloHourlyResults, normalizedSearchQuery, show3DOnly, isEfficiencyOrder, isAutoMode, sortKey, sortOrder]);
+    }, [soloHourlyResults, normalizedSearchQuery, show3DOnly, selectedUnits, songUnitsById, isEfficiencyOrder, isAutoMode, sortKey, sortOrder]);
 
-    // Re-trigger calculation
-    const handleRefresh = () => {
-        if (refreshTimerRef.current) window.clearTimeout(refreshTimerRef.current);
-        setIsCalculating(true);
-        setResults([]);
-        setUsedParams(null);
-        setCurrentPage(1); // Reset page on refresh
-        refreshTimerRef.current = window.setTimeout(() => {
-            calculateAll();
-            refreshTimerRef.current = null;
-        }, 100);
-    };
-
-    useEffect(() => () => {
-        if (refreshTimerRef.current) window.clearTimeout(refreshTimerRef.current);
-    }, []);
-
-    const calculateAll = () => {
-        if (songOptions.length === 0 || musicMetaLookup.size === 0) {
-            setIsCalculating(false);
-            return;
-        }
-        // Defaults if empty
-        // Power: 25.5k -> 255000
-        // Effi: 250%
-        // Skills: 200% (If skills array is all 0 or empty, we assume a default distribution? 
-        // The prop 'skills' passed from PowerTab should already handle the "200" logic if we pass the right internal value default there.
-        // However, if we do it here:
-
-        let powerVal = parseFloat(power);
-        if (isNaN(powerVal) || powerVal === 0) powerVal = 25.5; // 25.5 man = 255000. Input is usually regular number? PowerTab input is raw number?
-        // Wait, PowerTab inputs are usually raw. If input is '255000', parsFloat is 255000.
-        // If user inputs nothing, `power` prop is ''.
-        // User said "25.5만 250 200".
-        // 25.5만 = 255000. PowerTab usually takes "Total Power".
-
-        // Let's handle the extraction:
-        let finalPower = (power === '' || power === null || isNaN(parseFloat(power))) ? 255000 : parseFloat(power);
-        if (finalPower < 1000 && finalPower > 0) finalPower *= 10000;
-
-        const finalEffi = (effi === '' || effi === null || isNaN(parseFloat(effi))) ? 250 : parseFloat(effi);
-
-        // Skills: The prop `skills` is an array [leader, m2, m3, m4, m5].
-        // If we assume "200" default means Internal Value 200, we need to know how that maps.
-        // If PowerTab handles the default before passing `skills`, that's better. 
-        // But if we need to enforce "200" here when `skills` is "empty":
-        // If the user cleared inputs, `skills` might be [0,0,0,0,0] or similar.
-        // We will trust `PowerTab` to pass the correct array for "200" if inputs are empty.
-        // BUT, checking for [0,0,0,0,0] might be safe.
-        let finalSkills = skills;
-        if (!skills || skills.every(s => !s)) {
-            // "200" typically might mean 120% leader + 20% * 4? Or 100% * 5? 
-            // For "internal value 200", getSkillsArray usually does: Leader 100 + (IV - 100)/4? No.
-            // Let's assume standard meta: 130/110/110/110/110 or something?
-            // User said "200". Standard "Internal Value" usually means the simple single number input.
-            // If simple input is 200.
-            // We'll calculate it: 
-            // Actually, let's implement the default override in PowerTab where we generate the prop.
-            // So here we use finalSkills as passed.
-        }
-
-        // Skills: passed prop is array. If simplistic "200" logic was needed if empty, PowerTab handles it or we trust input.
-        // But we need to know what to display.
-        // If it's simple mode, all skills are same.
+    // Difficulty and sorting only select rows. Reuse chart scores until a calculation input changes.
+    const chartsBySong = useMemo(() => new Map(), [songOptions, musicMetaLookup, calculationDeckKey, liveType, energyUsed, skillPush, maxLevel]);
+    const calculateAll = useEffectEvent((deckInput) => {
+        const [totalPower, eventBonus, skills, maxSkills] = JSON.parse(deckInput);
         // Multi/Solo keep the existing 5-energy basis; Auto follows the selected energy.
         const fireMultiplier = isAutoMode
             ? getAutoEventPointMultiplier(energyUsed)
             : getEventPointMultiplier(5);
-        const currentLiveType = isAutoMode
-            ? LiveType.AUTO
-            : (isSoloMode ? LiveType.SOLO : LiveType.MULTI);
 
         const calculatedResults = [];
-        const diffsToCheck = targetDifficulty === 'best'
-            ? ['easy', 'normal', 'hard', 'expert', 'master', 'append']
-            : [targetDifficulty];
-        // allDiffs는 항상 전체 난이도로 계산 (필터 무관)
         const allDiffsToCheck = ['easy', 'normal', 'hard', 'expert', 'master', 'append'];
 
         // 단일 난이도 결과 계산 헬퍼
@@ -346,22 +351,23 @@ const AllSongsTable = ({
                 const input = {
                     songId: song.id,
                     difficulty: diff,
-                    totalPower: finalPower,
-                    skillLeader: finalSkills[0],
-                    skillMember2: finalSkills[1],
-                    skillMember3: finalSkills[2],
-                    skillMember4: finalSkills[3],
-                    skillMember5: finalSkills[4],
+                    totalPower,
+                    skillLeader: skills[0],
+                    skillMember2: skills[1],
+                    skillMember3: skills[2],
+                    skillMember4: skills[3],
+                    skillMember5: skills[4],
+                    maxSkills,
                     musicMeta: meta,
                     skillPush,
                 };
-                const range = calculateScoreRange(input, currentLiveType);
+                const range = calculateScoreRange(input, liveType);
                 if (!range) return null;
                 const minEP = EventCalculator.getEventPoint(
-                    currentLiveType, EventType.MARATHON, range.min, meta.event_rate, finalEffi, fireMultiplier
+                    liveType, EventType.MARATHON, range.min, meta.event_rate, eventBonus, fireMultiplier
                 );
                 const maxEP = EventCalculator.getEventPoint(
-                    currentLiveType, EventType.MARATHON, range.max, meta.event_rate, finalEffi, fireMultiplier
+                    liveType, EventType.MARATHON, range.max, meta.event_rate, eventBonus, fireMultiplier
                 );
                 const averageEP = getAverageEventPoint(minEP, maxEP);
                 let minRank = null;
@@ -390,28 +396,30 @@ const AllSongsTable = ({
             }
         };
 
+        const compareCharts = (a, b) => {
+            const pointA = isAutoMode ? a.averageEP : a.maxEP;
+            const pointB = isAutoMode ? b.averageEP : b.maxEP;
+            if (pointB !== pointA) return pointB - pointA;
+            return b.minEP - a.minEP;
+        };
+
         songOptions.forEach(song => {
             if (isAutoMode && isAutoSongExcluded(song)) return;
 
-            // 필터 적용 난이도로 메인 row 계산
-            const songResults = diffsToCheck
-                .map(diff => calcDiffResult(song, diff))
-                .filter(Boolean);
-
-            if (songResults.length === 0) return;
-
-            // 상세 펼침용: 항상 전체 난이도 계산
-            const allDiffResults = allDiffsToCheck
-                .map(diff => calcDiffResult(song, diff))
-                .filter(Boolean);
-
-            songResults.sort((a, b) => {
-                const pointA = isAutoMode ? a.averageEP : a.maxEP;
-                const pointB = isAutoMode ? b.averageEP : b.maxEP;
-                if (pointB !== pointA) return pointB - pointA;
-                return b.minEP - a.minEP;
-            });
-            const best = songResults[0];
+            let allDiffResults = chartsBySong.get(song);
+            if (!allDiffResults) {
+                // If the selected chart is unavailable, skip the whole song as before.
+                const single = targetDifficulty !== 'best' && calcDiffResult(song, targetDifficulty);
+                if (targetDifficulty !== 'best' && !single) return;
+                allDiffResults = allDiffsToCheck
+                    .map(diff => diff === targetDifficulty ? single : calcDiffResult(song, diff))
+                    .filter(Boolean);
+                chartsBySong.set(song, allDiffResults);
+            }
+            const best = targetDifficulty === 'best'
+                ? [...allDiffResults].sort(compareCharts)[0]
+                : allDiffResults.find(result => result.difficulty === targetDifficulty);
+            if (!best) return;
 
             const baseRow = {
                 id: song.id,
@@ -452,15 +460,25 @@ const AllSongsTable = ({
 
         // Set used params state
         setUsedParams({
-            power: finalPower,
-            effi: finalEffi,
-            skills: finalSkills
+            power: totalPower,
+            effi: eventBonus,
+            skills,
+            maxSkills,
         });
 
         // Initial Sort
         sortResults(calculatedResults, sortKey, sortOrder);
+        if (!resultsBeforePause.current) setCurrentPage(1);
         setIsCalculating(false);
-    };
+    });
+
+    useEffect(() => {
+        if (!isVisible || songOptions.length === 0 || musicMetaLookup.size === 0) return;
+
+        setIsCalculating(true);
+        const timer = window.setTimeout(() => calculateAll(calculationDeckKey), 0);
+        return () => window.clearTimeout(timer);
+    }, [isVisible, calculationDeckKey, targetDifficulty, songOptions, musicMetaLookup, energyUsed, liveType, skillPush, maxLevel]);
 
     const sortResults = (data, key, order) => {
         const sorted = [...data].sort((a, b) => {
@@ -522,8 +540,14 @@ const AllSongsTable = ({
     }, [filteredResults, currentPage]);
 
     const totalPages = Math.ceil(filteredResults.length / itemsPerPage);
-
-
+    useEffect(() => {
+        if (!isActive) resultsBeforePause.current = results;
+        else if (!isVisible) resultsBeforePause.current = null;
+        else if (resultsBeforePause.current && resultsBeforePause.current !== results) {
+            setCurrentPage(page => Math.min(page, Math.max(1, totalPages)));
+            resultsBeforePause.current = null;
+        }
+    }, [isActive, isVisible, results, totalPages]);
 
     if (!isVisible) return null;
 
@@ -568,8 +592,8 @@ const AllSongsTable = ({
                 )}
 
                 {/* Header Control */}
-                <div className={`flex justify-between items-center bg-gray-50 px-2 md:px-4 py-2 border-b border-gray-200 ${isSearchOpen ? '' : 'rounded-t-lg'}`}>
-                    <div className="flex items-center gap-2 relative">
+                <div className={`grid grid-cols-[minmax(0,1fr)_fit-content(40%)] items-center gap-2 bg-gray-50 px-2 md:px-4 py-2 border-b border-gray-200 ${isSearchOpen ? '' : 'rounded-t-lg'}`}>
+                    <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
                         {/* Search Trigger (Left of Difficulty) */}
                         {!isSearchOpen && (
                             <button
@@ -582,108 +606,105 @@ const AllSongsTable = ({
                                 </svg>
                             </button>
                         )}
-                        {/* Badge Selector */}
-                        <div className="relative">
-                            <button
-                                onClick={() => setIsDropdownOpen(!isDropdownOpen)}
-                                className="outline-none focus:ring-2 focus:ring-indigo-200 rounded-full"
-                            >
-                                <span
-                                    className="inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide leading-tight shadow-sm w-auto whitespace-nowrap"
-                                    style={DIFFICULTY_COLORS[targetDifficulty]}
+                        <div className="flex shrink-0 flex-col items-start gap-1">
+                            {/* Badge Selector */}
+                            <div className="relative">
+                                <button
+                                    onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+                                    className="outline-none focus:ring-2 focus:ring-indigo-200 rounded-full"
                                 >
-                                    {targetDifficulty === 'best' ? t('power.difficulty_setting') : DIFFICULTY_LABELS[targetDifficulty]}
-                                </span>
-                            </button>
+                                    <span
+                                        className="inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide leading-tight shadow-sm w-auto whitespace-nowrap"
+                                        style={DIFFICULTY_COLORS[targetDifficulty]}
+                                    >
+                                        {targetDifficulty === 'best' ? t('power.difficulty_setting') : DIFFICULTY_LABELS[targetDifficulty]}
+                                    </span>
+                                </button>
 
-                            {isDropdownOpen && (
-                                <>
-                                    <div
-                                        className="fixed inset-0 z-10"
-                                        onClick={() => setIsDropdownOpen(false)}
-                                    ></div>
-                                    <div className="absolute top-full left-0 mt-2 bg-white rounded-lg shadow-xl border border-gray-100 p-2 z-20 flex flex-col gap-1 min-w-[100px]">
-                                        {['best', 'master', 'expert', 'hard', 'normal', 'easy', 'append'].map(diff => (
-                                            <button
-                                                key={diff}
-                                                onClick={() => {
-                                                    setTargetDifficulty(diff);
-                                                    setIsDropdownOpen(false);
-                                                }}
-                                                className="flex items-center gap-2 px-2 py-1.5 hover:bg-gray-50 rounded-md w-full text-left transition-colors"
-                                            >
-                                                <span
-                                                    className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wide leading-tight shadow-sm w-auto min-w-[36px]"
-                                                    style={DIFFICULTY_COLORS[diff]}
+                                {isDropdownOpen && (
+                                    <>
+                                        <div
+                                            className="fixed inset-0 z-10"
+                                            onClick={() => setIsDropdownOpen(false)}
+                                        ></div>
+                                        <div className="absolute top-full left-0 mt-2 bg-white rounded-lg shadow-xl border border-gray-100 p-2 z-20 flex flex-col gap-1 min-w-[100px]">
+                                            {['best', 'master', 'expert', 'hard', 'normal', 'easy', 'append'].map(diff => (
+                                                <button
+                                                    key={diff}
+                                                    onClick={() => {
+                                                        setTargetDifficulty(diff);
+                                                        setIsDropdownOpen(false);
+                                                    }}
+                                                    className="flex items-center gap-2 px-2 py-1.5 hover:bg-gray-50 rounded-md w-full text-left transition-colors"
                                                 >
-                                                    {diff === 'best' ? t('power.difficulty_setting') : DIFFICULTY_LABELS[diff]}
-                                                </span>
-                                            </button>
-                                        ))}
-                                    </div>
-                                </>
+                                                    <span
+                                                        className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wide leading-tight shadow-sm w-auto min-w-[36px]"
+                                                        style={DIFFICULTY_COLORS[diff]}
+                                                    >
+                                                        {diff === 'best' ? t('power.difficulty_setting') : DIFFICULTY_LABELS[diff]}
+                                                    </span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+                            {!isAutoMode && (
+                                <div className="flex items-center gap-1 whitespace-nowrap text-[10px] font-bold text-gray-700 md:text-xs">
+                                    <span>{t('power.max_level_label')}</span>
+                                    <CustomSelectDropdown
+                                        ariaLabel={t('power.max_level_label')}
+                                        value={maxLevel ?? ''}
+                                        options={MAX_LEVEL_OPTIONS}
+                                        onChange={(value) => setSelectedMaxLevel(value === '' ? null : value)}
+                                        buttonClassName="!h-6 !pl-2 !pr-6 !text-xs"
+                                    />
+                                </div>
                             )}
                         </div>
 
 
                         <button
-                            onClick={handleRefresh}
-                            disabled={(() => {
-                                if (!usedParams) return false;
-                                let currentPower = (power === '' || power === null || isNaN(parseFloat(power))) ? 255000 : parseFloat(power);
-                                if (currentPower < 1000 && currentPower > 0) currentPower *= 10000;
-                                const currentEffi = (effi === '' || effi === null || isNaN(parseFloat(effi))) ? 250 : parseFloat(effi);
-
-                                const isSame = (
-                                    usedParams.power === currentPower &&
-                                    usedParams.effi === currentEffi &&
-                                    JSON.stringify(usedParams.skills) === JSON.stringify(skills)
-                                );
-                                return isSame;
-                            })()}
-                            className={`p-1.5 rounded transition-colors ${(() => {
-                                if (!usedParams) return "text-indigo-600 hover:bg-indigo-50";
-                                let currentPower = (power === '' || power === null || isNaN(parseFloat(power))) ? 255000 : parseFloat(power);
-                                if (currentPower < 1000 && currentPower > 0) currentPower *= 10000;
-                                const currentEffi = (effi === '' || effi === null || isNaN(parseFloat(effi))) ? 250 : parseFloat(effi);
-
-                                const isSame = (
-                                    usedParams.power === currentPower &&
-                                    usedParams.effi === currentEffi &&
-                                    JSON.stringify(usedParams.skills) === JSON.stringify(skills)
-                                );
-                                return isSame ? "text-gray-300 cursor-not-allowed" : "text-indigo-600 hover:bg-indigo-50";
-                            })()}`}
-                            title="Refresh"
+                            onClick={() => setAppliedDeck({ liveType, deckKey })}
+                            disabled={!deckChangePending}
+                            className="shrink-0 rounded p-1.5 text-indigo-600 transition-colors hover:bg-indigo-50 disabled:cursor-not-allowed disabled:text-gray-300"
+                            title={t('power.refresh_scores_now')}
+                            aria-label={t('power.refresh_scores_now')}
                         >
                             <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                             </svg>
                         </button>
                         {/* Refresh Label and Efficiency Checkbox */}
-                        <div className="flex flex-col md:flex-row md:items-center gap-1 md:gap-4 ml-1">
-                            <span className="text-[10px] md:text-xs text-gray-500 font-medium whitespace-nowrap">
-                                {(() => {
-                                    if (!usedParams) return language === 'ko' ? '조건 수정 후 새로고침' : (language === 'ja' ? '条件変更後に更新' : 'Refresh after modifying');
-                                    const labels = {
-                                        ko: '조건 수정 후 새로고침',
-                                        en: 'Refresh after modifying',
-                                        ja: '条件変更後に更新'
-                                    };
-                                    return labels[language] || labels.ko;
-                                })()}
+                        <div className="flex min-w-0 flex-1 basis-20 flex-wrap items-start gap-x-2 gap-y-1 self-center md:gap-x-3">
+                            <span className="min-w-0 py-1 text-[10px] md:text-xs text-gray-500 font-medium">
+                                {t('power.refresh_after_modify')}
                             </span>
 
                             {isAutoMode && (
-                                <button
-                                    onClick={() => setIsEfficiencyOrder(!isEfficiencyOrder)}
-                                    className={`px-2 py-1 rounded-md text-[10px] md:text-xs font-bold transition-all whitespace-nowrap border ${isEfficiencyOrder
-                                        ? 'bg-indigo-50 text-indigo-600 border-indigo-200 shadow-sm'
-                                        : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50'
-                                        }`}
-                                >
-                                    {t('auto.hide_inefficient')}
-                                </button>
+                                <div className="flex min-w-0 max-w-full flex-col items-start gap-1">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setHideInefficientSongs(!isEfficiencyOrder);
+                                            setIsEfficiencyFilterPaused(false);
+                                            setCurrentPage(1);
+                                        }}
+                                        aria-pressed={isEfficiencyOrder}
+                                        aria-describedby={isEfficiencyOrder ? efficiencyNoteId : undefined}
+                                        className={`px-2 py-1 rounded-md text-[10px] md:text-xs font-bold transition-all whitespace-nowrap border ${isEfficiencyOrder
+                                            ? 'bg-indigo-50 text-indigo-600 border-indigo-200 shadow-sm'
+                                            : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50'
+                                            }`}
+                                    >
+                                        {t('auto.hide_inefficient')}
+                                    </button>
+                                    {isEfficiencyOrder && (
+                                        <p id={efficiencyNoteId} className="text-[9px] leading-tight text-gray-500 md:text-[10px]">
+                                            {t('auto.hide_inefficient_note')}
+                                        </p>
+                                    )}
+                                </div>
                             )}
                             <button
                                 onClick={() => handleSortToggle('release_date')}
@@ -703,7 +724,7 @@ const AllSongsTable = ({
                     </div>
 
                     {usedParams && (() => {
-                        const { power, effi, skills } = usedParams;
+                        const { power, effi, skills, maxSkills } = usedParams;
                         let pDisplay = (power / 10000).toFixed(1);
                         if (pDisplay.endsWith('.0')) pDisplay = pDisplay.slice(0, -2);
                         const suffixMap = { ko: '만', ja: '万', en: '0k' };
@@ -727,18 +748,30 @@ const AllSongsTable = ({
                         }
 
                         return (
-                            <div className="flex flex-col items-end justify-center leading-tight">
-                                <div className="text-sm md:text-base font-black text-blue-600 tracking-tighter" style={{ fontFamily: 'sans-serif' }}>
+                            <div className="min-w-0 justify-self-end text-right leading-tight">
+                                <div className="whitespace-nowrap text-sm md:text-base font-black text-blue-600 tracking-tighter" style={{ fontFamily: 'sans-serif' }}>
                                     {pDisplay}{suffix}/{effi}%
                                 </div>
                                 {!isAutoMode && (
                                     <div className="text-[10px] md:text-xs font-bold text-blue-500">
-                                        {isSoloMode && (
-                                            <span className="mr-1 rounded bg-emerald-50 px-1 text-emerald-600">
-                                                {t('power.solo_scores_badge')}
-                                            </span>
+                                        {isSoloMode ? (
+                                            <>
+                                                <span className="mr-1 whitespace-nowrap rounded bg-emerald-50 px-1 text-emerald-600">
+                                                    {t('power.solo_scores_badge')}
+                                                </span>
+                                                <span className="whitespace-nowrap">{t('auto.member_skills')}</span>{' '}{skills.map((skill, index) => {
+                                                    const max = maxSkills?.[index] ?? skill;
+                                                    return (
+                                                        <React.Fragment key={index}>
+                                                            {index > 0 && ' / '}
+                                                            <span className="whitespace-nowrap">{max === skill ? `${skill}%` : `${skill}–${max}%`}</span>
+                                                        </React.Fragment>
+                                                    );
+                                                })}
+                                            </>
+                                        ) : (
+                                            <>{internalLabel}:{displayedSkill}%{isAvg && <span className="text-[9px] font-normal ml-0.5">({tx('평균')})</span>}</>
                                         )}
-                                        {internalLabel}:{displayedSkill}%{isAvg && <span className="text-[9px] font-normal ml-0.5">({tx('평균')})</span>}
                                     </div>
                                 )}
                             </div>
@@ -746,77 +779,69 @@ const AllSongsTable = ({
                     })()}
                 </div>
 
-                {!isAutoMode && (
-                    <div className="bg-white px-2 md:px-4 py-2 border-x border-b border-gray-200 space-y-2">
+                {isSoloMode && (
+                    <div className="bg-white px-2 md:px-4 py-2 border-x border-b border-gray-200">
                         <div className="flex items-center justify-between gap-2">
-                            <label htmlFor="all-songs-max-level" className="text-[11px] md:text-xs font-bold text-gray-700">
-                                {t('power.max_level_label')}
+                            <label htmlFor="solo-play-extra-seconds" className="text-[11px] md:text-xs font-bold text-gray-700">
+                                {t('power.solo_play_time_label')}
                             </label>
                             <div className="flex items-center gap-1">
+                                <span className="text-[11px] md:text-xs font-bold text-gray-500">{t('power.solo_play_time_prefix')}</span>
                                 <input
-                                    id="all-songs-max-level"
+                                    id="solo-play-extra-seconds"
                                     type="number"
-                                    min="1"
-                                    max={MAX_LEVEL_LIMIT}
+                                    min="0"
+                                    max={SOLO_PLAY_EXTRA_SECONDS_MAX}
                                     inputMode="numeric"
-                                    value={maxLevelInput}
+                                    value={soloPlayExtraSeconds}
                                     onChange={(event) => {
                                         const rawValue = event.target.value;
                                         if (rawValue === '') {
-                                            setMaxLevelInput('');
+                                            setSoloPlayExtraSeconds('');
                                             return;
                                         }
                                         const value = Math.floor(Number(rawValue));
                                         if (!Number.isFinite(value)) return;
-                                        setMaxLevelInput(String(Math.min(MAX_LEVEL_LIMIT, Math.max(1, value))));
+                                        setSoloPlayExtraSeconds(String(Math.min(SOLO_PLAY_EXTRA_SECONDS_MAX, Math.max(0, value))));
                                     }}
+                                    onBlur={() => setSoloPlayExtraSeconds(String(normalizedSoloPlayExtraSeconds))}
                                     onFocus={(event) => event.target.select()}
-                                    placeholder={t('power.max_level_placeholder')}
-                                    className="w-16 text-center bg-white border border-gray-200 rounded-lg px-1 py-1 text-xs font-bold text-gray-800 placeholder:text-[10px] placeholder:font-medium focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                                    placeholder={String(SOLO_PLAY_EXTRA_SECONDS)}
+                                    className="w-12 text-center bg-white border border-gray-200 rounded-lg px-1 py-1 text-xs font-bold text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-400"
                                 />
-                                <span className="text-[11px] md:text-xs font-bold text-gray-500">{t('power.max_level_suffix')}</span>
+                                <span className="text-[11px] md:text-xs font-bold text-gray-500">{t('power.solo_play_time_suffix')}</span>
                             </div>
                         </div>
-                        {isSoloMode && (
-                            <div className="border-t border-gray-100 pt-2">
-                                <div className="flex items-center justify-between gap-2">
-                                    <label htmlFor="solo-play-extra-seconds" className="text-[11px] md:text-xs font-bold text-gray-700">
-                                        {t('power.solo_play_time_label')}
-                                    </label>
-                                    <div className="flex items-center gap-1">
-                                        <span className="text-[11px] md:text-xs font-bold text-gray-500">{t('power.solo_play_time_prefix')}</span>
-                                        <input
-                                            id="solo-play-extra-seconds"
-                                            type="number"
-                                            min="0"
-                                            max={SOLO_PLAY_EXTRA_SECONDS_MAX}
-                                            inputMode="numeric"
-                                            value={soloPlayExtraSeconds}
-                                            onChange={(event) => {
-                                                const rawValue = event.target.value;
-                                                if (rawValue === '') {
-                                                    setSoloPlayExtraSeconds('');
-                                                    return;
-                                                }
-                                                const value = Math.floor(Number(rawValue));
-                                                if (!Number.isFinite(value)) return;
-                                                setSoloPlayExtraSeconds(String(Math.min(SOLO_PLAY_EXTRA_SECONDS_MAX, Math.max(0, value))));
-                                            }}
-                                            onBlur={() => setSoloPlayExtraSeconds(String(normalizedSoloPlayExtraSeconds))}
-                                            onFocus={(event) => event.target.select()}
-                                            placeholder={String(SOLO_PLAY_EXTRA_SECONDS)}
-                                            className="w-12 text-center bg-white border border-gray-200 rounded-lg px-1 py-1 text-xs font-bold text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-400"
-                                        />
-                                        <span className="text-[11px] md:text-xs font-bold text-gray-500">{t('power.solo_play_time_suffix')}</span>
-                                    </div>
-                                </div>
-                                <p className="mt-1 text-[10px] md:text-[11px] font-medium leading-snug text-gray-500">
-                                    {t('power.solo_play_time_note', { seconds: SOLO_PLAY_EXTRA_SECONDS })}
-                                </p>
-                            </div>
-                        )}
+                        <p className="mt-1 text-[10px] md:text-[11px] font-medium leading-snug text-gray-500">
+                            {t('power.solo_play_time_note', { seconds: SOLO_PLAY_EXTRA_SECONDS })}
+                        </p>
                     </div>
                 )}
+
+                <div className="flex items-center justify-between gap-2 border-x border-b border-gray-200 bg-white px-2 py-2 md:px-4">
+                    <CardFilterBar
+                        unitOnly
+                        filterOptions={SONG_UNIT_FILTER_OPTIONS}
+                        selectedUnits={selectedUnits}
+                        setSelectedUnits={(units) => {
+                            if (isAutoMode && (!selectedUnits.length || !units.length)) {
+                                setIsEfficiencyFilterPaused(units.length > 0);
+                            }
+                            setSelectedUnits(units);
+                            setCurrentPage(1);
+                            setExpandedRow(null);
+                        }}
+                    />
+                    <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] font-bold text-gray-500 select-none">
+                        <input
+                            type="checkbox"
+                            checked={show3DOnly}
+                            onChange={(event) => setShow3DOnly(event.target.checked)}
+                            className="h-3.5 w-3.5 accent-indigo-600"
+                        />
+                        {language === 'ko' ? '3D만' : language === 'ja' ? '3Dのみ' : '3D only'}
+                    </label>
+                </div>
 
                 <div className="overflow-hidden rounded-b-lg border border-gray-200 border-t-0">
                     {isCalculating ? (
@@ -888,6 +913,13 @@ const AllSongsTable = ({
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-gray-100 bg-white">
+                                {usedParams && filteredResults.length === 0 && (
+                                    <tr>
+                                        <td colSpan={isSoloMode ? 6 : 5} className="px-2 py-6 text-center text-sm text-gray-500">
+                                            {tx('조건에 맞는 곡이 없습니다.')}
+                                        </td>
+                                    </tr>
+                                )}
                                 {currentItems.map((res, idx) => {
                                     const rank = (currentPage - 1) * itemsPerPage + idx + 1;
                                     const isExpanded = expandedRow === res.rowKey;
@@ -1023,8 +1055,8 @@ const AllSongsTable = ({
 
                 {/* Footer */}
                 {filteredResults.length > 0 && !isCalculating && (
-                    <div className="px-4 py-3 border border-t-0 border-gray-200 rounded-b-lg bg-gray-50 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-                        <div className="col-start-2 flex justify-center items-center gap-4">
+                    <div className="px-4 py-3 border border-t-0 border-gray-200 rounded-b-lg bg-gray-50">
+                        <div className="flex justify-center items-center gap-4">
                             <button
                                 onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
                                 disabled={currentPage === 1}
@@ -1043,15 +1075,6 @@ const AllSongsTable = ({
                                 Next
                             </button>
                         </div>
-                        <label className="justify-self-end inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] font-bold text-gray-500 select-none">
-                            <input
-                                type="checkbox"
-                                checked={show3DOnly}
-                                onChange={(event) => setShow3DOnly(event.target.checked)}
-                                className="h-3.5 w-3.5 accent-indigo-600"
-                            />
-                            {language === 'ko' ? '3D만' : language === 'ja' ? '3Dのみ' : '3D only'}
-                        </label>
                     </div>
                 )}
             </div>

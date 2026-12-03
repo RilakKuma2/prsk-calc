@@ -1,11 +1,8 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useMemo, useRef } from 'react';
 
 import { formatDuration } from '../utils/time';
-import RankingGraphModal from './RankingGraphModal';
-import EventShopSimulator from './EventShopSimulator';
 import EventLiveDeckButton from './common/EventLiveDeckButton';
 import useEventLiveEstimate from '../hooks/useEventLiveEstimate';
-import { getEventLiveSource } from '../utils/eventLiveEstimate';
 import { numberOrDefault } from '../utils/numbers';
 import CustomSelectDropdown from './common/CustomSelectDropdown';
 import { useTranslation } from '../contexts/LanguageContext';
@@ -14,7 +11,7 @@ import { KOREAN_RANKING_RANKS } from '../config/servers';
 import { fetchKoreanRankingResponses } from '../utils/koreanRanking';
 import { getMusicMetas, getSongOptionsSync } from '../utils/dataLoader';
 import { mySekaiTableData, powerColumnThresholds, scoreRowKeys } from '../data/mySekaiTableData';
-import playerLevelData from '../data/player_levels.json';
+import { getLevelUpEnergy, getPlayerExpPerLive } from '../utils/playerLevelCalculator';
 import { characterBirthdays } from '../data/characterBirthdays';
 import { useAuth } from '../login';
 import { API_BASE_URL, joinUrl } from '../config/env';
@@ -41,7 +38,22 @@ import {
   resolvePredictionLastUpdated,
   shouldHideCompletedPrediction,
 } from '../utils/predictionDisplay';
-import { uiText } from '../utils/uiText';
+
+const RankingGraphModal = lazy(() => import('./RankingGraphModal'));
+const EventShopSimulator = lazy(() => import('./EventShopSimulator'));
+
+function RankingGraphFallback({ onClose, t }) {
+  const ref = useModalAccessibility({ isOpen: true, onClose });
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50">
+      <div ref={ref} role="dialog" aria-modal="true" aria-label="Ranking Trends" tabIndex={-1}
+        className="flex items-center gap-4 rounded-xl bg-white p-4">
+        <span role="status">{t('fire.loading_prediction_data')}</span>
+        <button type="button" onClick={onClose}>{t('support.close')}</button>
+      </div>
+    </div>
+  );
+}
 
 const GENERAL_ALLOWED_RANKS = [
   1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
@@ -108,22 +120,6 @@ const applyLatestEventToEventInfo = (eventInfo, latestEvent, now = Date.now()) =
     start: latestEvent.startAt ? latestEvent.startAt / 1000 : eventInfo.start,
     len: latestEventLengthHours(latestEvent) || normalizeEventLengthHours(eventInfo.len),
   };
-};
-
-const findPlayerLevelInfo = (level) => playerLevelData.find(d => {
-  if (d.range === String(level)) return true;
-  if (d.range.includes('~')) {
-    const [min, max] = d.range.split('~').map(Number);
-    return level >= min && level <= max;
-  }
-  return false;
-});
-
-const getLiveRankExpBonus = (rank) => {
-  if (rank === 'A') return 1400;
-  if (rank === 'B') return 1200;
-  if (rank === 'C') return 1000;
-  return 1600;
 };
 
 const mergeRankingsByHighestScore = (rankings = []) => {
@@ -224,10 +220,21 @@ const FireTab = ({ surveyData, setSurveyData }) => {
   const setScore2 = (val) => setSurveyData(prev => ({ ...prev, score2: typeof val === 'function' ? val(prev.score2 || '') : val }));
   const effectiveLiveBonus = surveyData.fires2 && surveyData.fires2 !== 'none' ? surveyData.fires2 : surveyData.firea || '25';
   const liveEstimate = useEventLiveEstimate(surveyData, effectiveLiveBonus);
-  const score3 = liveEstimate.points === null ? '0' : String(liveEstimate.points / 10000);
-  useEffect(() => {
-    if (liveEstimate.points !== null && surveyData.score3 !== score3) setSurveyData(prev => ({ ...prev, score3 }));
-  }, [liveEstimate.points, score3, surveyData.score3, setSurveyData]);
+  const [score3Draft, setScore3Draft] = useState(null);
+  const bonusMultiplier = numberOrDefault(effectiveLiveBonus, 25);
+  const manualScore = numberOrDefault(surveyData.manualScore3?.value, null);
+  const manualBonus = Math.max(1, numberOrDefault(surveyData.manualScore3?.bonus, bonusMultiplier));
+  const autoScore = (liveEstimate.points ?? 0) / 10000;
+  const score3 = manualScore === null ? autoScore : Number((manualScore * bonusMultiplier / manualBonus).toFixed(4));
+  const updateScore3 = (value) => {
+    setScore3Draft(value);
+    const numeric = numberOrDefault(value, null);
+    if (value !== '' && (numeric === null || numeric < 0)) return;
+    setSurveyData(prev => ({
+      ...prev,
+      manualScore3: { value: value === '' ? 'auto' : numeric, bonus: bonusMultiplier },
+    }));
+  };
   const rounds1 = surveyData.rounds1 || '';
   const setRounds1 = (val) => setSurveyData(prev => ({ ...prev, rounds1: typeof val === 'function' ? val(prev.rounds1 || '') : val }));
   const firea = surveyData.firea || "25";
@@ -885,9 +892,7 @@ const FireTab = ({ surveyData, setSurveyData }) => {
     if (fires2 !== "none") {
       nextConsumption = getFireaValue(parseInt(fires2, 10) || 0);
     }
-    if (nextConsumption === 0) nextConsumption = 1;
-
-    const xpPerRun = nextConsumption * getLiveRankExpBonus(liveRank);
+    const xpPerRun = getPlayerExpPerLive(liveRank, nextConsumption);
     if (xpPerRun <= 0) return null;
 
     return Math.ceil(expLeft / xpPerRun) * nextConsumption;
@@ -1117,104 +1122,14 @@ const FireTab = ({ surveyData, setSurveyData }) => {
     const baseNaturalFire = recoveryFire + loginFire + userCurrentNatural; // Base without level up
 
     let currentScoreVal = parseFloat(score1 || '0') || 0;
-    let scPerRound = parseFloat(score3 || '2.8') || 0;
-    let curFireBonus = parseInt(firea) || 0;
-    let chgFireBonus = fires2;
-
-    let fireConsumption = getFireaValue(curFireBonus);
-    let finalScorePerRound = scPerRound;
-
-    // Logic for setting up simulation parameters
-    let nextConsumption = fireConsumption;
-    if (chgFireBonus !== "none") {
-      const newFireBonus = parseInt(chgFireBonus);
-      finalScorePerRound = scPerRound;
-      // Assume we use the new fire consumption for simulation if simulation is enabled
-      // If user sets "Change Fire" to 3, they likely mean they are running at 3 fires.
-      nextConsumption = getFireaValue(newFireBonus);
-    }
-
-    if (nextConsumption === 0) nextConsumption = 1;
-
-    let runs = 0;
-    let earnedScore = 0;
-    let levelUpFire = 0;
-    let totalNaturalFire = baseNaturalFire;
-
-    // Simulation for Level Up Bonus
-    if (isLevelUpBonusEnabled && currentLevel && remainingExp) {
-      let simFire = baseNaturalFire;
-      let simLevel = parseInt(currentLevel);
-      let simExp = parseInt(remainingExp);
-      let simEarnedScore = 0;
-
-      const rankExpBonus = getLiveRankExpBonus(liveRank);
-
-      let safeGuard = 0;
-      const MAX_LOOPS = 20000; // Protection
-
-      while (simFire >= nextConsumption && safeGuard < MAX_LOOPS) {
-        safeGuard++;
-
-        const xpPerRun = nextConsumption * rankExpBonus;
-        // Runs needed to level up
-        // Avoid division by zero
-        if (xpPerRun === 0) break;
-
-        const runsToLevel = Math.ceil(simExp / xpPerRun);
-        const fireNeeded = runsToLevel * nextConsumption;
-
-        if (simFire >= fireNeeded) {
-          // Can Level Up
-          simFire -= fireNeeded;
-          simEarnedScore += runsToLevel * finalScorePerRound;
-
-          // Calculate overflow exp
-          const xpGained = runsToLevel * xpPerRun;
-          const overflow = xpGained - simExp;
-
-          simLevel++;
-          levelUpFire += 10;
-          totalNaturalFire += 10; // Included in total tracking
-          simFire += 10; // Usage tracking
-
-          // Get next level exp
-          const levelData = findPlayerLevelInfo(simLevel);
-
-          if (levelData && levelData.exp) {
-            simExp = levelData.exp - overflow;
-            // Handle multi-level up if overflow is massive (unlikely with normal fire usage but possible)
-            // For simplicity, assume one level up per batch for now as XP req scales up usually.
-            if (simExp <= 0) simExp = 1;
-          } else {
-            // Max level or unknown
-            simExp = 999999999;
-          }
-        } else {
-          // Cannot Level Up, use all fire
-          const possibleRuns = Math.floor(simFire / nextConsumption);
-          simFire -= possibleRuns * nextConsumption;
-          simEarnedScore += possibleRuns * finalScorePerRound;
-          simExp -= possibleRuns * xpPerRun;
-          // Remainder simFire is left unused (less than consumption)
-        }
-      }
-      earnedScore = simEarnedScore;
-      // recalculate runs for display if needed? 
-      // Logic below uses runs = totalNaturalFire / fireConsumption for standard mode.
-      // For simulation mode, earnedScore is exact.
-    } else {
-      runs = baseNaturalFire / nextConsumption;
-      earnedScore = runs * finalScorePerRound;
-    }
-
-    if (isLevelUpBonusEnabled && currentLevel) {
-      // If simulation ran, 'earnedScore' checks out.
-      // We tracked 'totalNaturalFire' correctly (base + levelUpFire).
-    } else {
-      // Standard
-      totalNaturalFire = baseNaturalFire;
-    }
+    const consumption = getFireaValue(fires2 === 'none' ? firea : fires2);
+    const simulateLevelUps = isLevelUpBonusEnabled && currentLevel && remainingExp;
+    const levelUpFire = simulateLevelUps
+      ? getLevelUpEnergy(baseNaturalFire, consumption, liveRank, currentLevel, remainingExp) : 0;
+    const totalNaturalFire = baseNaturalFire + levelUpFire;
+    // This estimate counts plays funded by natural energy. Zero-energy plays spend none of it.
+    const runs = consumption > 0 ? totalNaturalFire / consumption : 0;
+    const earnedScore = (simulateLevelUps ? Math.floor(runs) : runs) * score3;
 
     // Challenge Live Logic
     const cScoreVal = numberOrDefault(challengeScore, 250);
@@ -1746,7 +1661,7 @@ const FireTab = ({ surveyData, setSurveyData }) => {
         {/* Row 2 */}
         <div className="flex flex-col items-center relative z-20"> {/* z-20 for dropdown */}
           <div className="flex items-center justify-center gap-1 relative">
-            <label className="text-gray-600 text-xs font-bold leading-none">{t('fire.score_per_round')}</label>
+            <label htmlFor="fire-score-per-round" className="text-gray-600 text-xs font-bold leading-none">{t('fire.score_per_round')}</label>
             <EventLiveDeckButton
               surveyData={surveyData}
               setSurveyData={setSurveyData}
@@ -1757,10 +1672,13 @@ const FireTab = ({ surveyData, setSurveyData }) => {
           </div>
           <div className="flex items-center gap-1 w-full justify-center">
             <input
+              id="fire-score-per-round"
               type="number"
-              value={liveEstimate.loading ? '' : score3}
-              readOnly
-              title={uiText('{name} · 덱·곡 설정에서 변경', { name: uiText(getEventLiveSource(surveyData).label) })}
+              min="0"
+              step="any"
+              value={score3Draft ?? (manualScore === null && liveEstimate.loading ? '' : score3)}
+              onChange={e => updateScore3(e.target.value)}
+              onBlur={() => setScore3Draft(null)}
               onFocus={(e) => e.target.select()}
               placeholder="2.8"
               className="w-full text-center bg-gray-50 border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-medium transition-shadow"
@@ -2446,24 +2364,26 @@ const FireTab = ({ surveyData, setSurveyData }) => {
                 <path d="m6 6 12 12" />
               </svg>
             </button>
-            <EventShopSimulator
-              eventInfo={eventInfo}
-              roundsPerInterval={rounds1}
-              currentFireOption={firea}
-              naturalSettings={{
-                currentNaturalFire,
-                challengeScore,
-                mySekaiScore,
-                worldPass,
-                isLevelUpBonusEnabled,
-                currentLevel,
-                remainingExp,
-                liveRank,
-              }}
-              onNaturalSettingsChange={handleShopNaturalSettingsChange}
-              surveyData={surveyData}
-              setSurveyData={setSurveyData}
-            />
+            <Suspense fallback={<span role="status">{t('fire.shop_loading')}</span>}>
+              <EventShopSimulator
+                eventInfo={eventInfo}
+                roundsPerInterval={rounds1}
+                currentFireOption={firea}
+                naturalSettings={{
+                  currentNaturalFire,
+                  challengeScore,
+                  mySekaiScore,
+                  worldPass,
+                  isLevelUpBonusEnabled,
+                  currentLevel,
+                  remainingExp,
+                  liveRank,
+                }}
+                onNaturalSettingsChange={handleShopNaturalSettingsChange}
+                surveyData={surveyData}
+                setSurveyData={setSurveyData}
+              />
+            </Suspense>
           </div>
         </div>
       )}
@@ -3727,13 +3647,11 @@ const FireTab = ({ surveyData, setSurveyData }) => {
         )
       }
 
-      <RankingGraphModal
-        isOpen={!!graphRank}
-        onClose={() => setGraphRank(null)}
-        rank={graphRank}
-        t={t}
-        selectedChapter={selectedChapter}
-      />
+      {Boolean(graphRank) && (
+        <Suspense fallback={<RankingGraphFallback onClose={() => setGraphRank(null)} t={t} />}>
+          <RankingGraphModal isOpen onClose={() => setGraphRank(null)} rank={graphRank} t={t} selectedChapter={selectedChapter} />
+        </Suspense>
+      )}
     </div >
   );
 };

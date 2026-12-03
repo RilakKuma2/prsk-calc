@@ -9,6 +9,7 @@ const JA = {
     '리더와 서브리더는 서로 다른 캐릭터로 선택해주세요.': 'リーダーとサブリーダーは別のキャラクターを選んでください。', '추천에 사용 가능한 서로 다른 캐릭터 5명의 카드가 필요해요.': 'おすすめに使える異なるキャラクター5人分のカードが必要です。',
     // 모달
     '이벤트 최적덱': 'イベント最適編成', '미육성 카드': '未育成カード', '에어리어 일괄 적용': 'エリアアイテム一括適用', '에어리어': 'エリアアイテム',
+    '에어리어/마셐': 'エリア/マイセカ',
     '미입력': '未入力', '미입력 항목': '未入力の項目', '← 에어리어': '← エリアアイテム', '← 추천덱': '← おすすめ編成',
     '다른 멤버 내부치 %': '他メンバーの内部値 %', '다른 멤버 종합력': '他メンバーの総合力', '기본값으로': 'デフォルトに戻す',
     '멀티 엔비 5불. 캔버스 제작 기준': 'マルチ エンヴィー 5炊き・キャンバス制作基準', '인겜 계정정보 불러오기': 'ゲーム内アカウント情報を読み込む',
@@ -48,6 +49,7 @@ const JA = {
     // 필터
     '캐릭터': 'キャラクター', '{name} 선택': '{name}を選択', '캐릭터 선택 (다중선택)': 'キャラクター選択(複数選択)', '자동 선택': '自動選択', '해제': '解除',
     '유닛': 'ユニット', '유닛 전체 선택 해제': 'ユニットの選択をすべて解除', '전체 보기': 'すべて表示', '버싱 범위': 'バチャシン範囲', '(원시)': '(無印)',
+    '버추얼 싱어': 'バーチャル・シンガー', '기타': 'その他',
     '레어리티': 'レアリティ', '속성': '属性', '종류': '種類', '카드 종류': 'カードの種類', '스킬': 'スキル', '날짜': '日付',
     '날짜 범위 (출시일 기준)': '日付範囲(実装日基準)', '시작일': '開始日', '종료일': '終了日', '날짜 초기화': '日付をリセット',
     '선택': '選択', '불러오는 중': '読み込み中',
@@ -60,6 +62,7 @@ const EN = {
     '이벤트 보너스 정보를 불러오지 못했어요.': 'Couldn’t load event bonus info.', '고정한 캐릭터의 보유 카드가 없어요.': 'You have no cards for the fixed character.',
     '리더와 서브리더는 서로 다른 캐릭터로 선택해주세요.': 'Choose different characters for leader and sub-leader.', '추천에 사용 가능한 서로 다른 캐릭터 5명의 카드가 필요해요.': 'Cards from 5 different characters are needed.',
     '이벤트 최적덱': 'Best Event Decks', '미육성 카드': 'Untrained Cards', '에어리어 일괄 적용': 'Bulk Area Items', '에어리어': 'Area Items',
+    '에어리어/마셐': 'Area/MySekai',
     '미입력': 'not entered', '미입력 항목': 'Missing inputs', '← 에어리어': '← Area Items', '← 추천덱': '← Recommended Decks',
     '다른 멤버 내부치 %': 'Other members’ skill %', '다른 멤버 종합력': 'Other members’ power', '기본값으로': 'Reset to defaults',
     '멀티 엔비 5불. 캔버스 제작 기준': 'Multi Envy, 5× energy, canvas crafting', '인겜 계정정보 불러오기': 'Import in-game account info',
@@ -93,6 +96,7 @@ const EN = {
     '블룸페스 카드를 먼저 표시해요.': 'Bloom Festival cards are shown first.', '조건에 맞는 보유 카드가 없어요.': 'No owned cards match the filters.',
     '캐릭터': 'Character', '{name} 선택': 'Choose {name}', '캐릭터 선택 (다중선택)': 'Choose characters (multiple)', '자동 선택': 'Auto', '해제': 'Clear',
     '유닛': 'Unit', '유닛 전체 선택 해제': 'Clear all units', '전체 보기': 'Show all', '버싱 범위': 'Virtual Singer scope', '(원시)': '(original)',
+    '버추얼 싱어': 'Virtual Singer', '기타': 'Other',
     '레어리티': 'Rarity', '속성': 'Attribute', '종류': 'Type', '카드 종류': 'Card type', '스킬': 'Skill', '날짜': 'Date',
     '날짜 범위 (출시일 기준)': 'Date range (release date)', '시작일': 'From', '종료일': 'To', '날짜 초기화': 'Reset dates',
     '선택': 'Select', '불러오는 중': 'Loading',

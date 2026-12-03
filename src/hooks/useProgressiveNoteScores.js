@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { calculateNoteScore, noteInput } from '../utils/noteScoreClient';
 
 // Keep meta ordering stable. Page changes reprioritize the next pending chart,
@@ -6,7 +6,9 @@ import { calculateNoteScore, noteInput } from '../utils/noteScoreClient';
 export default function useProgressiveNoteScores(rows, visibleKeys, mode = 'solo') {
     const priority = useRef(visibleKeys);
     priority.current = visibleKeys;
-    const signature = JSON.stringify(rows.map(row => ({ key: row.key, input: noteInput(row.input) })));
+    const signature = useMemo(() => JSON.stringify(rows.map(row => ({
+        key: row.key, input: noteInput(row.input),
+    }))), [rows]);
     const [state, setState] = useState({ signature: '', results: {} });
     useEffect(() => {
         const controller = new AbortController();

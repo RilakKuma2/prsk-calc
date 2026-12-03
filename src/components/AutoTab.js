@@ -1,19 +1,17 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { InputTableWrapper, InputRow, SectionHeaderRow } from './common/InputComponents';
-import { calculateScoreRange } from '../utils/calculator';
+import { calculateAutoLiveResult } from '../utils/calculator';
 import {
     buildMusicMetaLookup,
     getSongOptionsSync,
     getMiniMusicMetas,
     preloadMusicMetasWhenIdle,
 } from '../utils/dataLoader';
-import { EventCalculator, LiveType, EventType } from 'sekai-calculator';
 import { useTranslation } from '../contexts/LanguageContext';
 import { mySekaiTableData, powerColumnThresholds, scoreRowKeys } from '../data/mySekaiTableData';
 import {
     AUTO_ENERGY_OPTIONS,
     calculateMySekaiEnergyScore,
-    getAutoEventPointMultiplier,
     normalizeAutoEnergy,
 } from '../utils/autoEnergy';
 import AllSongsTable from './AllSongsTable';
@@ -61,7 +59,7 @@ const getNextRankCutoff = (score, level) => {
     return null;
 };
 
-function AutoTab({ surveyData, setSurveyData, hideInputs = false }) {
+function AutoTab({ surveyData, setSurveyData, hideInputs = false, isActive = true }) {
     const { t, language } = useTranslation();
     // Initialize or read from surveyData
     const deck = surveyData.autoDeck || {
@@ -109,6 +107,7 @@ function AutoTab({ surveyData, setSurveyData, hideInputs = false }) {
     const songsById = useMemo(() => new Map(getSongOptionsSync().map(song => [Number(song.id), song])), []);
 
     useEffect(() => {
+        if (!isActive || musicMetas) return;
         let cancelled = false;
         getMiniMusicMetas()
             .then(metas => {
@@ -124,16 +123,18 @@ function AutoTab({ surveyData, setSurveyData, hideInputs = false }) {
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [isActive, musicMetas]);
 
     // Auto-calculate batch results whenever inputs change
     useEffect(() => {
+        if (!isActive) return;
         if (!musicMetas) {
             setBatchResults(null);
             return;
         }
 
         const results = [];
+        const autoDeck = { totalPower, skillLeader, skillMember2, skillMember3, skillMember4, skillMember5, eventBonus };
 
         TARGET_SONGS.forEach(target => {
             const song = songsById.get(target.id);
@@ -141,53 +142,16 @@ function AutoTab({ surveyData, setSurveyData, hideInputs = false }) {
             const musicMeta = musicMetaLookup.get(`${Number(target.id)}:${target.difficulty}`);
             if (!musicMeta) return;
 
-            const input = {
-                songId: target.id,
-                difficulty: target.difficulty,
-                totalPower: numberOrDefault(totalPower, 293231),
-                skillLeader: numberOrDefault(skillLeader, 120),
-                skillMember2: numberOrDefault(skillMember2, 100),
-                skillMember3: numberOrDefault(skillMember3, 100),
-                skillMember4: numberOrDefault(skillMember4, 100),
-                skillMember5: numberOrDefault(skillMember5, 100),
-                musicMeta,
-            };
-
             try {
-                const res = calculateScoreRange(input);
+                const res = calculateAutoLiveResult(musicMeta, autoDeck, energyUsed);
                 if (res) {
-                    const minRank = calculateRank(res.min, target.level);
-
-                    // Event Point Calculation
-                    const boostRate = getAutoEventPointMultiplier(energyUsed);
-
-                    const minEventPoint = EventCalculator.getEventPoint(
-                        LiveType.AUTO,
-                        EventType.MARATHON,
-                        res.min,
-                        musicMeta.event_rate,
-                        numberOrDefault(eventBonus, 250),
-                        boostRate
-                    );
-
-                    const maxEventPoint = EventCalculator.getEventPoint(
-                        LiveType.AUTO,
-                        EventType.MARATHON,
-                        res.max,
-                        musicMeta.event_rate,
-                        numberOrDefault(eventBonus, 250),
-                        boostRate
-                    );
-
                     results.push({
                         ...res,
                         songName: (language === 'ja' || language === 'en') ? song.title_jp : song.name,
                         songId: song.id,
                         difficulty: target.difficulty,
                         level: target.level,
-                        minRank,
-                        minEventPoint,
-                        maxEventPoint,
+                        minRank: calculateRank(res.min, target.level),
                     });
                 }
             } catch (e) {
@@ -196,7 +160,7 @@ function AutoTab({ surveyData, setSurveyData, hideInputs = false }) {
         });
 
         setBatchResults(results);
-    }, [musicMetas, musicMetaLookup, songsById, totalPower, skillLeader, skillMember2, skillMember3, skillMember4, skillMember5, eventBonus, energyUsed, language]);
+    }, [isActive, musicMetas, musicMetaLookup, songsById, totalPower, skillLeader, skillMember2, skillMember3, skillMember4, skillMember5, eventBonus, energyUsed, language]);
 
     const handleSort = (key) => {
         let direction = 'asc';
@@ -552,6 +516,7 @@ function AutoTab({ surveyData, setSurveyData, hideInputs = false }) {
                     </div>
 
                     <AllSongsTable
+                        isActive={isActive}
                         isVisible={showAllSongsTable}
                         language={language}
                         power={numberOrDefault(totalPower, 293231)}
@@ -572,4 +537,4 @@ function AutoTab({ surveyData, setSurveyData, hideInputs = false }) {
     );
 }
 
-export default AutoTab;
+export default React.memo(AutoTab, (previous, next) => previous.isActive === false && next.isActive === false);

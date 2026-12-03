@@ -1,5 +1,6 @@
 import { EventCalculator, LiveType, EventType } from 'sekai-calculator';
 import { calculateScoreRange } from './calculator';
+import { coefficientScore } from '../lib/liveScore';
 import { getMusicMetaSync } from './dataLoader';
 import { EVENT_POINT_MULTIPLIERS, calculateMySekaiEnergyScore } from './autoEnergy';
 import { mySekaiTableData, powerColumnThresholds, scoreRowKeys } from '../data/mySekaiTableData';
@@ -16,6 +17,39 @@ export const EVENT_LIVE_SOURCES = [
 export const getEventLiveSource = data => EVENT_LIVE_SOURCES.find(row => row.value === data.eventLiveSong) || EVENT_LIVE_SOURCES[0];
 export const getEventLiveEnergy = bonus => Number(Object.keys(EVENT_POINT_MULTIPLIERS).find(key => EVENT_POINT_MULTIPLIERS[key] === Number(bonus)) || 0);
 
+export const getEventLiveAutoDeck = data => data.unifiedDecks?.[`deck${data.activeDeckNum || 1}`] ?? data.autoDeck;
+
+function estimateSongPoints(data, source, power, bonus, eventBonus) {
+  const meta = getMusicMetaSync(source.songId, source.difficulty);
+  if (!meta) return null;
+  const totalPower = Math.round(power * 10000);
+  const liveType = source.auto ? LiveType.AUTO : LiveType.MULTI;
+  let score;
+  if (source.auto) {
+    const deck = getEventLiveAutoDeck(data);
+    const skills = ['skillLeader', 'skillMember2', 'skillMember3', 'skillMember4', 'skillMember5']
+      .map((key, index) => numberOrDefault(deck?.[key], index === 0 ? 120 : 100));
+    if (meta.skill_score_auto?.length !== 6) return null;
+    // Minimum auto score pairs the weakest skills with the strongest windows; the sixth is always the leader.
+    const byCoefficient = meta.skill_score_auto.slice(0, 5).map((value, slot) => ({ value, slot }))
+      .sort((a, b) => b.value - a.value);
+    const weakestFirst = [...skills].sort((a, b) => a - b);
+    const order = new Array(5);
+    byCoefficient.forEach(({ slot }, index) => { order[slot] = weakestFirst[index]; });
+    score = coefficientScore(meta, { power: totalPower, mode: 'auto', skills: [...order, skills[0]] });
+  } else {
+    const room = Math.max(0, numberOrDefault(data.internalValue, 200));
+    const skills = data.isDetailedInput && data.detailedSkills
+      ? ['encore', 'member1', 'member2', 'member3', 'member4'].map(key => numberOrDefault(data.detailedSkills[key], 200))
+      : Array(5).fill(room);
+    const range = calculateScoreRange({ songId: source.songId, difficulty: source.difficulty, musicMeta: meta, totalPower,
+      skillLeader: skills[0], skillMember2: skills[1], skillMember3: skills[2], skillMember4: skills[3], skillMember5: skills[4], skillPush: data.skillPush === true }, liveType);
+    if (!range) return null;
+    score = range.min > 0 ? range.min : range.max;
+  }
+  return EventCalculator.getEventPoint(liveType, EventType.MARATHON, score, meta.event_rate, eventBonus, Number(bonus));
+}
+
 export function calculateEventLiveEstimate(data, bonus) {
   const source = getEventLiveSource(data);
   const power = Math.max(0, numberOrDefault(data.power, 25.5));
@@ -27,17 +61,7 @@ export function calculateEventLiveEstimate(data, bonus) {
     const base = column < 0 ? 0 : [...scoreRowKeys].reverse().find(key => mySekaiTableData[key][column] !== null && eventBonus >= mySekaiTableData[key][column]);
     return energy === 0 ? 0 : calculateMySekaiEnergyScore(Number(String(base || 0).replace(/,/g, '')), energy);
   }
-  const musicMeta = getMusicMetaSync(source.songId, source.difficulty);
-  if (!musicMeta) return null;
-  const room = Math.max(0, numberOrDefault(data.internalValue, 200));
-  const skills = source.auto ? Array(5).fill(100) : data.isDetailedInput && data.detailedSkills
-    ? ['encore', 'member1', 'member2', 'member3', 'member4'].map(key => numberOrDefault(data.detailedSkills[key], 200))
-    : Array(5).fill(room);
-  const liveType = source.auto ? LiveType.AUTO : LiveType.MULTI;
-  const result = calculateScoreRange({ songId: source.songId, difficulty: source.difficulty, musicMeta, totalPower: Math.round(power * 10000),
-    skillLeader: skills[0], skillMember2: skills[1], skillMember3: skills[2], skillMember4: skills[3], skillMember5: skills[4], skillPush: data.skillPush === true }, liveType);
-  if (!result) return null;
-  return EventCalculator.getEventPoint(liveType, EventType.MARATHON, result.min > 0 ? result.min : result.max, musicMeta.event_rate, eventBonus, Number(bonus));
+  return estimateSongPoints(data, source, power, bonus, eventBonus);
 }
 
 export function calculateShopPointsEstimate(data, bonus) {
@@ -52,18 +76,8 @@ export function calculateShopPointsEstimate(data, bonus) {
     const mySekaiEp = energy === 0 ? 0 : calculateMySekaiEnergyScore(Number(String(base || 0).replace(/,/g, '')), energy);
     return Math.floor(mySekaiEp / 10);
   }
-  const musicMeta = getMusicMetaSync(source.songId, source.difficulty);
-  if (!musicMeta) return null;
-  const room = Math.max(0, numberOrDefault(data.internalValue, 200));
-  const skills = source.auto ? Array(5).fill(100) : data.isDetailedInput && data.detailedSkills
-    ? ['encore', 'member1', 'member2', 'member3', 'member4'].map(key => numberOrDefault(data.detailedSkills[key], 200))
-    : Array(5).fill(room);
-  const liveType = source.auto ? LiveType.AUTO : LiveType.MULTI;
-  const result = calculateScoreRange({ songId: source.songId, difficulty: source.difficulty, musicMeta, totalPower: Math.round(power * 10000),
-    skillLeader: skills[0], skillMember2: skills[1], skillMember3: skills[2], skillMember4: skills[3], skillMember5: skills[4], skillPush: data.skillPush === true }, liveType);
-  if (!result) return null;
-  const rawEp = EventCalculator.getEventPoint(liveType, EventType.MARATHON, result.min > 0 ? result.min : result.max, musicMeta.event_rate, shopBonus, Number(bonus));
-  return Math.floor(rawEp / 10);
+  const points = estimateSongPoints(data, source, power, bonus, shopBonus);
+  return points === null ? null : Math.floor(points / 10);
 }
 
 export function updateEventLiveDeck(previous, field, value) {

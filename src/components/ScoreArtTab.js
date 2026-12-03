@@ -15,8 +15,8 @@ const ScoreArtTab = ({ surveyData, setSurveyData }) => {
     const setMaxBonus = (val) => setSurveyData(prev => ({ ...prev, maxBonus: typeof val === 'function' ? val(prev.maxBonus || '') : val }));
     const maxPower = surveyData.maxPower || '';
     const setMaxPower = (val) => setSurveyData(prev => ({ ...prev, maxPower: typeof val === 'function' ? val(prev.maxPower || '') : val }));
-    const maxEnvyScore = surveyData.maxEnvyScore || '';
-    const setMaxEnvyScore = (val) => setSurveyData(prev => ({ ...prev, maxEnvyScore: typeof val === 'function' ? val(prev.maxEnvyScore || '') : val }));
+    const maxEnvyScore = surveyData.maxEnvyScore ?? '';
+    const setMaxEnvyScore = (val) => setSurveyData(prev => ({ ...prev, maxEnvyScore: typeof val === 'function' ? val(prev.maxEnvyScore ?? '') : val }));
     const zeroScoreOnly = surveyData.zeroScoreOnly || false;
     const setZeroScoreOnly = (val) => setSurveyData(prev => ({ ...prev, zeroScoreOnly: typeof val === 'function' ? val(prev.zeroScoreOnly || false) : val }));
     const allowNonMod5 = surveyData.allowNonMod5 || false;
@@ -79,7 +79,7 @@ const ScoreArtTab = ({ surveyData, setSurveyData }) => {
         const tgt = parseInt(targetEP || '172000414', 10);
         const bonus = parseInt(maxBonus || '300', 10);
         const power = parseFloat(maxPower || '25.5');
-        const envyLimit = parseFloat(maxEnvyScore || '80');
+        const envyLimit = maxEnvyScore === '' ? 80 : maxEnvyScore;
 
         if (isNaN(cur) || isNaN(tgt)) {
             setErrorKey('score_art.input_error');

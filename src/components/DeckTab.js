@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState, useEffect, useRef } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from '../contexts/LanguageContext';
@@ -140,8 +140,8 @@ const SkillLevelDropdown = ({ value, onChange }) => {
 
 
 
-const notifyFriendLoad = (message, type = 'loading') => window.dispatchEvent(new CustomEvent('show-toast', {
-        detail: { message, type, duration: type === 'loading' ? 0 : type === 'error' ? 7000 : 3000 },
+const notifyFriendLoad = (message, type = 'loading', id) => window.dispatchEvent(new CustomEvent('show-toast', {
+        detail: { message, type, id, duration: type === 'loading' ? 0 : type === 'error' ? 7000 : 3000 },
     }));
 
 function DeckTab({ surveyData, setSurveyData, subPath }) {
@@ -222,6 +222,15 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
             });
         });
     };
+    const friendRequest = useRef(null);
+    const cancelFriendRequest = () => {
+        const request = friendRequest.current;
+        if (!request) return;
+        friendRequest.current = null;
+        request.abort();
+        window.dispatchEvent(new CustomEvent('dismiss-toast', { detail: request.signal }));
+    };
+    useLayoutEffect(() => cancelFriendRequest, []);
     const [isLoadingFriend, setIsLoadingFriend] = useState(false);
     const [friendLoadError, setFriendLoadError] = useState('');
 
@@ -930,8 +939,12 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
     };
 
     const handleLoadFriendCode = async () => {
-        if (isLoadingFriend) return;
         if (!/^\d+$/.test(friendCode.trim())) { setFriendLoadError('숫자로 된 친구코드를 입력해 주세요.'); return; }
+        cancelFriendRequest();
+        const controller = new AbortController();
+        friendRequest.current = controller;
+        const active = () => friendRequest.current === controller && !controller.signal.aborted;
+        const notify = (message, type) => { if (active()) notifyFriendLoad(message, type, controller.signal); };
         setFriendLoadError('');
         setIsLoadingFriend(true);
         setShowLoadModal(false);
@@ -940,8 +953,6 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
         const targetDeckNum = activeDeckNum;
         const targetDeckKey = `deck${targetDeckNum}`;
 
-        notifyFriendLoad('플레이어 데이터를 불러오는 중…');
-
         if (user && saveFriendCode && !isKorean) {
             updateFriendCode(friendCode, true).catch(console.error);
         }
@@ -949,7 +960,14 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
         try {
             // 인겜정보 불러오기로 저장한 내 카드 스킬 레벨을 자동으로 함께 보냅니다(일본판).
             const skillLevels = isKorean ? null : collectOwnedSkillLevels();
-            const parsed = await loadDeckFromFriendCode(friendCode.trim(), buildEventOverrideForRequest(), stage => notifyFriendLoad(stage === 'fallback' ? '플레이어 데이터를 불러오는 중… 보조 서버로 재시도하고 있습니다.' : '플레이어 데이터를 불러오는 중…'), { skillLevels });
+            const onProgress = (stage, id) => {
+                if (id !== friendRequest.current) return;
+                notify(stage === 'fallback' ? '플레이어 데이터를 불러오는 중… 보조 서버로 재시도하고 있습니다.' : '플레이어 데이터를 불러오는 중…');
+            };
+            const parsed = await loadDeckFromFriendCode(friendCode.trim(), buildEventOverrideForRequest(), onProgress, {
+                skillLevels, signal: controller.signal, requestId: controller,
+            });
+            if (!active()) return;
             const {
                 totalPower: fetchedTotalPower,
                 skillValues,
@@ -960,11 +978,13 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                 loadedVSBloomFesMembers,
             } = parsed;
 
-            notifyFriendLoad('플레이어 데이터를 화면에 반영하는 중…');
+            notify('플레이어 데이터를 화면에 반영하는 중…');
             const applyStartedAt = performance.now();
             flushSync(() => {
+                if (!active()) return;
                 setActiveDeckNum(targetDeckNum);
                 setSurveyData(prev => {
+                    if (!active()) return prev;
                     const currentDeckData = prev.unifiedDecks?.[targetDeckKey] || {};
                     const updatedDeck = {
                         ...currentDeckData,
@@ -1005,11 +1025,14 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                 setIsLoadingFriend(false);
             });
             console.info('[친구코드 불러오기] 화면 반영', `${Math.round(performance.now() - applyStartedAt)}ms`);
-            notifyFriendLoad(`플레이어 데이터 불러오기 완료 · 덱 ${targetDeckNum}`, 'success');
+            notify(`플레이어 데이터 불러오기 완료 · 덱 ${targetDeckNum}`, 'success');
         } catch (err) {
+            if (!active()) return;
             setIsLoadingFriend(false);
             console.error('Failed to load friend data', err);
-            notifyFriendLoad(describeDeckLoadError(err), 'error');
+            notify(describeDeckLoadError(err), 'error');
+        } finally {
+            if (active()) friendRequest.current = null;
         }
     };
 
@@ -1129,7 +1152,7 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                                 }
                                 setShowLoadModal(prev => !prev);
                             }}
-                            type="button" disabled={isLoadingFriend}
+                            type="button"
                             className={`deck-friend-load-button px-4 py-2 text-sm font-medium rounded-full transition-all duration-200 ${showLoadModal ? 'active' : ''}`}
                         >
                             {t('app.load') || '불러오기'}
@@ -1174,7 +1197,6 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                                 <input
                                     type="text"
                                     value={friendCode}
-                                    disabled={isLoadingFriend}
                                     onChange={e => setFriendCode(e.target.value)}
                                     placeholder="예: 3939393939393939"
                                     className="w-full border border-gray-300 rounded px-2 py-1 mb-2 text-sm focus:outline-none focus:border-blue-500"
@@ -1261,10 +1283,9 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                                 <button
                                     type="button"
                                     onClick={handleLoadFriendCode}
-                                    disabled={isLoadingFriend}
                                     className="w-full bg-blue-500 text-white rounded py-1.5 text-sm font-medium hover:bg-blue-600 disabled:opacity-50"
                                 >
-                                    {isLoadingFriend ? '불러오는 중...' : '불러오기'}
+                                    {t('app.load') || '불러오기'}
                                 </button>
                             </div>
                         )}
@@ -1536,6 +1557,7 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                     {mountedResultViews.auto && (
                         <div style={{ display: activeResultView === 'auto' ? 'block' : 'none' }}>
                             <AutoTab
+                                isActive={activeResultView === 'auto'}
                                 surveyData={surveyData}
                                 setSurveyData={wrappedSetSurveyData}
                                 hideInputs={true}
@@ -1546,6 +1568,7 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                     {mountedResultViews.power && (
                         <div style={{ display: activeResultView === 'power' ? 'block' : 'none' }}>
                             <PowerTab
+                                isActive={activeResultView === 'power'}
                                 surveyData={surveyData}
                                 setSurveyData={wrappedSetSurveyData}
                                 hideInputs={true}
@@ -1565,14 +1588,14 @@ function DeckTab({ surveyData, setSurveyData, subPath }) {
                         updateDeck('eventBonus', Number(totalBonus.toFixed(1)), false);
                         setShowEventBonusCalc(false);
                     }}
-                    onLoadSkill={(slots) => {
+                    onLoadSkill={(slots, charRankMap) => {
                         if (slots && slots.length === 5) {
                             const nextSkillLevels = {};
                             const nextSkillRanges = {};
                             const skillValues = [];
 
                             const keys = ['leader', 'member2', 'member3', 'member4', 'member5'];
-                            const computedSkills = calculateSlotSkillValues(slots);
+                            const computedSkills = calculateSlotSkillValues(slots, charRankMap);
 
                             slots.forEach((slot, index) => {
                                 const key = keys[index];

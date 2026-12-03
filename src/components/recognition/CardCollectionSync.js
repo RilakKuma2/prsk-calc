@@ -3,7 +3,7 @@ import { useAccountState, useAuth, useUserStateApi, AccountStateConflictDialog }
 import { loadRecognitionState, projectRecognizedCards, RECOGNITION_UPDATED } from '../../utils/recognitionImport';
 import { uiText, useUiText } from '../../utils/uiText';
 
-function SharedCardState({ runtime, paused }) {
+function SharedCardState({ runtime, paused, localPollMs }) {
     const tx = useUiText();
     const { user } = useAuth(), api = useUserStateApi();
     const [readyUser, setReadyUser] = useState(), [error, setError] = useState(''), [retry, setRetry] = useState(0);
@@ -29,7 +29,7 @@ function SharedCardState({ runtime, paused }) {
         hasLocalOnly: (local, remote, dirty) => dirty && JSON.stringify(local) !== JSON.stringify(remote),
         isConflict: (local, remote, dirty) => dirty && runtime.cardPlan(local, remote).conflicts.length > 0,
         merge: (local, remote) => runtime.applyCardFields(remote, runtime.cardFields(local)),
-        enabled: !paused && (!user || readyUser === user.id), localPollMs: 500,
+        enabled: !paused && (!user || readyUser === user.id), localPollMs: readyUser === user?.id ? localPollMs : 0,
         refreshOnFocus: true, flushOnHide: true, logLabel: '카드 보유 정보' });
     const { acceptExternalSave, value, status } = sync;
     const projected = useRef('');

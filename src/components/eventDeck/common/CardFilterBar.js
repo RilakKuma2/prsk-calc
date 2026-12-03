@@ -1,12 +1,12 @@
 // Adapted from sekai-statics/src/components/CardFilterBar.tsx for the calculator.
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import SmartImage from './SmartImage';
 import { characterMapping } from '../characterMapping';
 import SongDualRangeSlider from './SongDualRangeSlider';
 import { unitLogos } from '../metadata';
 import { useEventDeckText } from '../i18n';
-const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [], setSelectedUnits = null, selectedTypes = [], setSelectedTypes = null, selectedRarities = [], setSelectedRarities = null, selectedSkills = [], setSelectedSkills = null, selectedAttributes = [], setSelectedAttributes = null, startDate = '', setStartDate = null, endDate = '', setEndDate = null, showDateFilter = false, filterOptions = {}, hideRarity = false, onReset = null, dateRange = null, popupContainer = null, characterOnly = false, characterAttributeOnly = false, singleCharacter = false, characterLabel: suppliedCharacterLabel, disabledCharacters = [] }) => {
+const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [], setSelectedUnits = null, selectedTypes = [], setSelectedTypes = null, selectedRarities = [], setSelectedRarities = null, selectedSkills = [], setSelectedSkills = null, selectedAttributes = [], setSelectedAttributes = null, startDate = '', setStartDate = null, endDate = '', setEndDate = null, showDateFilter = false, filterOptions = {}, hideRarity = false, onReset = null, dateRange = null, popupContainer = null, characterOnly = false, characterAttributeOnly = false, unitOnly = false, singleCharacter = false, characterLabel: suppliedCharacterLabel, disabledCharacters = [] }) => {
     const { tr, name: displayName } = useEventDeckText();
     const characterLabel = suppliedCharacterLabel || tr('캐릭터');
     const { RARITIES, TYPES, SKILLS, ATTRIBUTES, UNITS } = filterOptions;
@@ -21,6 +21,7 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
     const [popupPosition, setPopupPosition] = useState({ left: 0, top: 0 });
     const anchorRefs = useRef({});
     const popupRef = useRef(null);
+    const unitPopupId = useId();
     // A ref also works when the filter mounts inside a dialog before its DOM
     // node exists. Opening the popup reads the now-mounted container.
     const popupRoot = popupContainer && 'current' in popupContainer ? popupContainer.current : popupContainer;
@@ -72,6 +73,13 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
     useLayoutEffect(() => {
         clampPopupToViewport();
     }, [clampPopupToViewport]);
+    useEffect(() => {
+        if (unitOnly && activeFilter === 'unit') {
+            const popup = popupRef.current;
+            (popup?.querySelector('button[aria-pressed="true"]') || popup?.querySelector('button[aria-pressed]'))
+                ?.focus({ preventScroll: true });
+        }
+    }, [activeFilter, unitOnly]);
     useEffect(() => {
         if (!activeFilter)
             return;
@@ -137,7 +145,9 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
     const renderPopup = (filter, style, children) => {
         if (activeFilter !== filter || typeof document === 'undefined')
             return null;
-        return createPortal(<div ref={popupRef} className={popupClassName} style={getPopupStyle(style)} onClick={(e) => e.stopPropagation()}>
+        const isUnitFilter = filter === 'unit';
+        return createPortal(<div ref={popupRef} className={popupClassName} style={getPopupStyle(style)} onClick={(e) => e.stopPropagation()}
+            id={isUnitFilter ? unitPopupId : undefined} role={isUnitFilter ? 'group' : undefined} aria-label={isUnitFilter ? tr('유닛') : undefined}>
                 {children}
             </div>, popupRoot || document.body);
     };
@@ -265,6 +275,15 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15) !important;
                     border-color: transparent !important;
                 }
+                .card-filter-bar--unit-only .filter-btn {
+                    border-color: var(--theme-border-strong, #c8ced7);
+                    background: var(--theme-surface, #ffffff);
+                    color: var(--theme-text);
+                }
+                .card-filter-bar--unit-only .filter-btn:hover {
+                    background: var(--theme-surface-soft, #f3f4f6);
+                    transform: none;
+                }
                 .filter-option-btn {
                     padding: 6px 12px;
                     font-size: 12px;
@@ -291,7 +310,7 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                 }
             `}</style>
 
-            <div className="card-filter-bar" onScroll={() => {
+            <div className={`card-filter-bar${unitOnly ? ' card-filter-bar--unit-only' : ''}`} onScroll={() => {
             if (activeFilter)
                 setActiveFilter(null);
         }} style={{
@@ -312,12 +331,12 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
             position: 'relative',
             WebkitOverflowScrolling: 'touch',
             touchAction: 'pan-x',
-            ...(characterOnly || characterAttributeOnly ? { padding: 0, marginBottom: 0, border: 0, borderRadius: 0, background: 'transparent',
+            ...(characterOnly || characterAttributeOnly || unitOnly ? { padding: 0, marginBottom: 0, border: 0, borderRadius: 0, background: 'transparent',
                 boxShadow: 'none', backdropFilter: 'none', WebkitBackdropFilter: 'none', overflow: 'visible' } : {})
         }}>
 
                 {/* 1. Character Filter */}
-                <div ref={setAnchorRef('character')} className="filter-anchor" style={{ position: 'relative' }}>
+                {!unitOnly && <div ref={setAnchorRef('character')} className="filter-anchor" style={{ position: 'relative' }}>
                     <button type="button" aria-label={tr('{name} 선택', { name: characterLabel })} aria-expanded={activeFilter === 'character'} onClick={() => toggleActiveFilter('character')} className={`filter-btn ${activeFilter === 'character' || selectedChars.length > 0 ? 'active' : ''}`}>
                         {characterLabel}
                         {selectedChars.length > 0 && (<div style={{ display: 'flex', alignItems: 'center', gap: '2px', marginLeft: '4px' }}>
@@ -375,16 +394,17 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                                     </div>))}
                             </div>
                         </>))}
-                </div>
+                </div>}
 
                 {!characterOnly && <>
                 {setSelectedUnits && UNITS && (<div ref={setAnchorRef('unit')} className="filter-anchor" style={{ position: 'relative' }}>
-                        <button onClick={() => toggleActiveFilter('unit')} className={`filter-btn ${activeFilter === 'unit' || selectedUnits.length > 0 ? 'active' : ''}`}>
+                        <button type="button" aria-expanded={activeFilter === 'unit'} aria-controls={activeFilter === 'unit' ? unitPopupId : undefined}
+                            onClick={() => toggleActiveFilter('unit')} className={`filter-btn ${activeFilter === 'unit' || selectedUnits.length > 0 ? 'active' : ''}`}>
                             {tr('유닛')} {selectedUnits.length > 0 && `(${selectedUnits.length})`}
                         </button>
                         {renderPopup('unit', { width: '294px' }, (<>
                                 <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '6px' }}>
-                                    <button className="filter-option-btn" aria-label={tr('유닛 전체 선택 해제')} title={tr('전체 보기')} onClick={() => { setSelectedUnits([]); setShowVSOptions(false); }}>
+                                    <button type="button" className="filter-option-btn" aria-label={tr('유닛 전체 선택 해제')} title={tr('전체 보기')} onClick={() => { setSelectedUnits([]); setShowVSOptions(false); }}>
                                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                                             <path d="M3 10a9 9 0 1 1 2 8M3 4v6h6"/>
                                         </svg>
@@ -394,7 +414,9 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                                     {UNITS.filter(unit => unit.value !== 'original_vs').map(unit => {
                         const isVS = unit.value === vsUnit;
                         const isSelected = isVS ? hasVSSelection : selectedUnits.includes(unit.value);
-                        return (<button key={unit.value} aria-label={unit.label} title={unit.label} aria-pressed={isSelected} aria-expanded={isVS ? showVSOptions : undefined} className={`filter-option-btn ${isSelected ? 'selected' : ''}`} style={{ minWidth: 0, height: '64px', padding: '5px', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => {
+                        const logo = unit.logo || unitLogos[unit.value];
+                        const label = tr(unit.label);
+                        return (<button key={unit.value} type="button" aria-label={label} title={label} aria-pressed={isSelected} aria-expanded={isVS ? showVSOptions : undefined} className={`filter-option-btn ${isSelected ? 'selected' : ''}`} style={{ minWidth: 0, height: logo ? '64px' : '32px', padding: '5px', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => {
                                 if (!isVS) {
                                     toggleFilter(selectedUnits, setSelectedUnits, unit.value);
                                 }
@@ -406,7 +428,7 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                                     setShowVSOptions(!showVSOptions);
                                 }
                             }}>
-                                                <img src={unitLogos[unit.value]} alt="" style={{ width: '100%', height: '35px', objectFit: 'contain' }}/>
+                                                {logo ? <img src={logo} alt="" style={{ width: '100%', height: '35px', objectFit: 'contain' }}/> : label}
                                             </button>);
                     })}
                                 </div>
@@ -419,6 +441,7 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                             </>))}
                     </div>)}
 
+                {!unitOnly && <>
                 {/* 2. Rarity Filter */}
                 {!hideRarity && (<div ref={setAnchorRef('rarity')} className="filter-anchor" style={{ position: 'relative' }}>
                         <button onClick={() => toggleActiveFilter('rarity')} className={`filter-btn ${activeFilter === 'rarity' || selectedRarities.length > 0 ? 'active' : ''}`}>
@@ -560,6 +583,7 @@ const CardFilterBar = ({ selectedChars = [], setSelectedChars, selectedUnits = [
                 }} className="filter-reset-btn">
                         {tr('초기화')}
                     </button>)}
+                </>}
                 </>}
             </div>
         </>);

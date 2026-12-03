@@ -1193,15 +1193,19 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, init
         ];
     }, [powerSummary, t]);
 
+    const charRankMap = useMemo(() => Object.fromEntries(
+        Object.entries(areaSettings.characters).map(([id, settings]) => [id, settings.rank])
+    ), [areaSettings.characters]);
+
     const effectiveValue = useMemo(() => {
         if (isManualEvent) return null;
         if (!slots.every(slot => slot.card != null)) return null;
 
-        const skillValuesObj = calculateSlotSkillValues(slots);
+        const skillValuesObj = calculateSlotSkillValues(slots, charRankMap);
         const skillValues = skillValuesObj.map(obj => obj.skillValue);
 
         return skillValues[0] + (skillValues[1] + skillValues[2] + skillValues[3] + skillValues[4]) * 0.2;
-    }, [slots, isManualEvent]);
+    }, [slots, isManualEvent, charRankMap]);
 
     if (!isOpen) return null;
 
@@ -1524,7 +1528,7 @@ const EventBonusCalculatorModal = ({ isOpen, onClose, onApply, onLoadSkill, init
                                 style={{ background: '#8b5cf6', color: '#fff', border: 'none', padding: '6px 12px', borderRadius: '6px', fontSize: '13px', fontWeight: '600' }}
                                 onClick={() => {
                                     if (onLoadSkill) {
-                                        onLoadSkill(slots);
+                                        onLoadSkill(slots, charRankMap);
                                         window.dispatchEvent(new CustomEvent('show-toast', { detail: t('app.toast.skill_loaded') || '스킬 정보가 입력되었습니다.' }));
                                     }
                                 }}

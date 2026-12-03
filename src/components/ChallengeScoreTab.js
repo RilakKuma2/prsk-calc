@@ -252,6 +252,17 @@ function SkillRatioHeading({ songId, difficulty }) {
     </div>;
 }
 
+function sortChallengeScores(rows, { key, direction }, droppedResults) {
+    if (!rows) return null;
+    const value = row => (key === 'songName' ? row.songName
+        : droppedResults?.[`${row.songId}-${row.difficulty}`]?.dropped?.[key] ?? row[key]);
+    return [...rows].sort((a, b) => {
+        const left = value(a), right = value(b);
+        if (left === right) return 0;
+        return (left < right ? -1 : 1) * (direction === 'asc' ? 1 : -1);
+    });
+}
+
 function ChallengeScoreTab({ surveyData, setSurveyData }) {
     const { t, language } = useTranslation();
     const scoreRows = useRef(new Map());
@@ -441,40 +452,11 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
         setExpandedRow(expandedRow === id ? null : id);
     };
 
-    const sortedBatchResults = useMemo(() => {
-        if (!batchResults) return null;
-
-        return [...batchResults].sort((a, b) => {
-            let aValue = 0;
-            let bValue = 0;
-
-            if (sortConfig.key === 'songName') {
-                aValue = a.songName;
-                bValue = b.songName;
-            } else if (sortConfig.key === 'min') {
-                aValue = a.min;
-                bValue = b.min;
-            } else if (sortConfig.key === 'max') {
-                aValue = a.max;
-                bValue = b.max;
-            }
-
-            if (aValue < bValue) return sortConfig.direction === 'asc' ? -1 : 1;
-            if (aValue > bValue) return sortConfig.direction === 'asc' ? 1 : -1;
-            return 0;
-        });
-    }, [batchResults, sortConfig]);
-
+    const metaOrder = useMemo(() => sortChallengeScores(batchResults, sortConfig), [batchResults, sortConfig]);
     const [currentPage, setCurrentPage] = useState(1);
     const [maxPaginationItems, setMaxPaginationItems] = useState(7);
     const itemsPerPage = 10;
-
-    const currentItems = useMemo(() => {
-        if (!sortedBatchResults) return [];
-        const indexOfLastItem = currentPage * itemsPerPage;
-        const indexOfFirstItem = indexOfLastItem - itemsPerPage;
-        return sortedBatchResults.slice(indexOfFirstItem, indexOfLastItem);
-    }, [sortedBatchResults, currentPage]);
+    const pageStart = (currentPage - 1) * itemsPerPage;
 
     const noteRows = useMemo(() => {
         const rows = [...Object.values(customVariants || {}), ...Object.values(batchVariants || {}).flat()];
@@ -484,8 +466,11 @@ function ChallengeScoreTab({ surveyData, setSurveyData }) {
         }])).values()];
     }, [batchVariants, customVariants]);
     const visibleKeys = [...(customMetaResult ? [`${customMetaResult.songId}-${customMetaResult.difficulty}`] : []),
-        ...currentItems.map(row => `${row.songId}-${row.difficulty}`)];
+        ...(metaOrder || []).slice(pageStart, pageStart + itemsPerPage).map(row => `${row.songId}-${row.difficulty}`)];
     const noteVariants = useProgressiveNoteScores(noteRows, visibleKeys);
+    const sortedBatchResults = useMemo(() => skillDrop && sortConfig.key !== 'songName'
+        ? sortChallengeScores(metaOrder, sortConfig, noteVariants) : metaOrder, [metaOrder, skillDrop, sortConfig, noteVariants]);
+    const currentItems = sortedBatchResults?.slice(pageStart, pageStart + itemsPerPage) ?? [];
     const noteResults = useMemo(() => Object.fromEntries(Object.entries(noteVariants)
         .map(([key, result]) => [key, result[variant] ?? result])), [noteVariants, variant]);
 

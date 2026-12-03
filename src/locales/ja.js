@@ -48,6 +48,7 @@ const ja = {
         official_store: '公式Web Store',
         summary_button: 'まとめ・効率表',
         toast: {
+            save_failed: 'このブラウザに保存できませんでした。空き容量を確認してもう一度お試しください。',
             saved: '保存しました',
             loaded: 'データを読み込みました。',
             load_failed: 'データを読み込めませんでした。ブラウザーのストレージ設定を確認してください。',
@@ -380,9 +381,7 @@ const ja = {
         view_all_scores: '全曲スコア表示',
         view_solo_scores: 'ソロスコア表示',
         solo_scores_badge: 'ソロ',
-        max_level_label: '最大レベル',
-        max_level_suffix: '以下',
-        max_level_placeholder: '制限なし',
+        max_level_label: 'レベル制限',
         solo_hourly_header: '時速',
         solo_hourly_plays: '{{count}}回',
         solo_play_time_label: 'ソロ1回の時間',
@@ -393,7 +392,8 @@ const ja = {
         envy_10_fire_basis: '10炊きエビ基準',
         mysekai_booster_basis: 'マイセカイブースト基準',
         difficulty_setting: '難易度設定',
-        refresh_after_modify: '入力値（総合力、スキルなど）を変更した後は、必ず更新ボタンを押してください',
+        refresh_after_modify: '編成変更の3秒後に自動更新',
+        refresh_scores_now: 'スコアを今すぐ更新',
     },
     auto: {
         total_power: '総合力',
@@ -423,6 +423,7 @@ const ja = {
         my_sekai: 'マイセカイ',
         next_score: '次',
         hide_inefficient: '非効率曲を隠す',
+        hide_inefficient_note: '* 1回あたりと時速の両方で上回る曲がある場合は非表示',
     },
     fire: {
         energy_option: '{{count}}',
@@ -842,7 +843,7 @@ const ja = {
         suffix_round: '回',
         suffix_day: '日',
         suffix_fire: '炊き',
-        natural_fire_note: '自然ライフは1日58回復。消費5以下を想定',
+        natural_fire_note: '自然ライフは1日58回復。選択した消費量で計算します。',
         // レベルアップ回復関連
         levelup_fire_section: 'Lvアップ回復',
         levelup_fire_toggle: 'Lvアップ含む',
@@ -1026,7 +1027,10 @@ const ja = {
     support: {
         main_deck: 'メインデッキ',
         finale: 'フィナーレ +50%',
-        support_theory: 'サポ理論値',
+        support_theory: '理論値',
+        support_owned: '所持カードで編成',
+        support_owned_applied: '所持カードでサポートデッキを{{count}}枚編成しました。',
+        support_owned_empty: '{{name}}のサポートデッキに入れられる所持カードがありません。',
         main_theory: 'メイン理論値',
         theory_compare_prefix: '理論値',
         theory_compare_middle: '比',

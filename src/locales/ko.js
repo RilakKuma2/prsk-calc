@@ -48,6 +48,7 @@ const ko = {
         official_store: '공식 웹 스토어',
         summary_button: '프로세카 정리',
         toast: {
+            save_failed: '이 브라우저에 저장하지 못했습니다. 저장 공간을 확인한 뒤 다시 시도해 주세요.',
             saved: '데이터가 저장되었습니다.',
             loaded: '데이터를 불러왔습니다.',
             load_failed: '데이터를 불러오지 못했습니다. 브라우저 저장소 설정을 확인해 주세요.',
@@ -378,9 +379,7 @@ const ko = {
         view_all_scores: '전곡 점수 보기',
         view_solo_scores: '솔로점수 보기',
         solo_scores_badge: '솔로',
-        max_level_label: '최대 레벨',
-        max_level_suffix: '이하',
-        max_level_placeholder: '제한 없음',
+        max_level_label: '레벨 제한',
         solo_hourly_header: '시속',
         solo_hourly_plays: '{{count}}판',
         solo_play_time_label: '솔로 한 판 시간',
@@ -391,7 +390,8 @@ const ko = {
         envy_10_fire_basis: '10불 엔비 기준',
         mysekai_booster_basis: '마이세카이 부스터 기준',
         difficulty_setting: '난이도 설정',
-        refresh_after_modify: '상단 입력값(종합력, 스킬 등) 수정 후에는 반드시 새로고침을 눌러주세요',
+        refresh_after_modify: '덱 수정 3초 후 자동 갱신',
+        refresh_scores_now: '점수 즉시 새로고침',
     },
     auto: {
         total_power: '종합력',
@@ -421,6 +421,7 @@ const ko = {
         my_sekai: '마이세카이',
         next_score: '다음',
         hide_inefficient: '비효율곡 가리기',
+        hide_inefficient_note: '* 점수/시속 모두에 상위호환이 있는 곡은 숨김',
     },
     fire: {
         energy_option: '{{count}}불',
@@ -844,7 +845,7 @@ const ko = {
         suffix_round: '판',
         suffix_day: '일',
         suffix_fire: '불',
-        natural_fire_note: '자연불은 일 58불회복. 5불이하 사용 가정',
+        natural_fire_note: '자연불은 하루 58불 회복하며, 선택한 판당 소모량을 적용합니다.',
         // 렙업불 관련
         levelup_fire_section: '렙업불 계산',
         levelup_fire_toggle: '렙업불 포함',
@@ -1024,7 +1025,10 @@ const ko = {
     support: {
         main_deck: '메인덱',
         finale: '피날레 +50%',
-        support_theory: '서폿덱 이론치',
+        support_theory: '이론치',
+        support_owned: '보유카드 기반',
+        support_owned_applied: '보유 카드로 서폿덱 {{count}}장을 채웠어요.',
+        support_owned_empty: '{{name}} 서폿덱에 넣을 수 있는 보유 카드가 없어요.',
         main_theory: '메인덱 이론치',
         theory_compare_prefix: '이론치',
         theory_compare_middle: '대비',

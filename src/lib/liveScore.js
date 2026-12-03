@@ -349,8 +349,8 @@ export function coefficientScore(meta, { power, mode = 'solo', skills, multiPowe
   const coefficients = mode === 'auto' ? meta.skill_score_auto : multi
     ? (skillPush ? meta.skill_score_multi_inclusive ?? meta.skill_score_multi : meta.skill_score_multi)
     : (skillPush ? meta.skill_score_solo_inclusive ?? meta.skill_score_solo : meta.skill_score_solo);
-  if (skills.length !== coefficients.length) throw new Error('Legacy comparison requires 6 effective skill values');
-  const rate = skills.reduce((sum, percent, index) => sum + percent * coefficients[index] / 100, base);
+  if (skills.length !== coefficients.length) throw new Error('Each skill coefficient requires an effective skill value');
+  const rate = base + skills.reduce((sum, percent, index) => sum + percent * coefficients[index] / 100, 0);
   return Math.floor(rate * power * 4 + (mode === 'multi' ? activeBonusCount * 0.015 * multiPowerSum : 0));
 }
 

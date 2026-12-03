@@ -1,5 +1,8 @@
-import { LiveCalculator, LiveType } from 'sekai-calculator';
+import { EventCalculator, EventType, LiveCalculator, LiveType } from 'sekai-calculator';
+import { coefficientScore } from '../lib/liveScore';
+import { getAutoEventPointMultiplier } from './autoEnergy';
 import { getMusicMetaSync } from './dataLoader';
+import { numberOrDefault } from './numbers';
 import { uiText } from './uiText';
 
 // Swap before both skill-order optimization and scoring; never mutate cached rows.
@@ -111,16 +114,13 @@ export const calculateScoreRange = (input, liveType = LiveType.AUTO) => {
     // User's 5 skills
     const userSkills = [skillLeader, skillMember2, skillMember3, skillMember4, skillMember5];
 
-    // Create a base deck with these skills to get Card objects
-    // Order in deck: [Leader, M2, M3, M4, M5]
-    const baseDeck = createDeckDetail(totalPower, userSkills);
-    const baseCards = baseDeck.cards;
+    const maxSkills = liveType === LiveType.SOLO ? (input.maxSkills ?? userSkills) : userSkills;
 
     // 2. Logic for MAX Score
     // Sort coefficients descending (Highest coeff first)
     const sortedCoeffsDesc = [...skillCoeffs].sort((a, b) => b.val - a.val);
     // Sort skills descending (Highest skill first)
-    const sortedSkillsDesc = [...userSkills].sort((a, b) => b - a);
+    const sortedSkillsDesc = [...maxSkills].sort((a, b) => b - a);
 
     // Map skills to slots: Highest Skill -> Highest Coeff Slot
     // "값이 가장 큰 쪽에 스킬이 가장 높은 쪽이 할당"
@@ -129,9 +129,6 @@ export const calculateScoreRange = (input, liveType = LiveType.AUTO) => {
         const slotIndex = sortedCoeffsDesc[i].idx;
         maxOrderSkills[slotIndex] = sortedSkillsDesc[i];
     }
-
-    // Construct skillDetails for MAX
-    const skillDetailsMax = constructSkillDetails(maxOrderSkills, baseCards);
 
     // 3. Logic for MIN Score
     // Sort skills ascending (Lowest skill first)
@@ -145,30 +142,19 @@ export const calculateScoreRange = (input, liveType = LiveType.AUTO) => {
         minOrderSkills[slotIndex] = sortedSkillsAsc[i];
     }
 
-    // Construct skillDetails for MIN
-    const skillDetailsMin = constructSkillDetails(minOrderSkills, baseCards);
-
     // 4. Calculate Scores using Library
     let minScore = 0;
     let maxScore = 0;
 
     try {
-        const maxLiveDetail = LiveCalculator.getLiveDetailByDeck(
-            baseDeck,
-            musicMeta,
-            liveType,
-            skillDetailsMax
-        );
-        maxScore = maxLiveDetail.score;
-
-        const minLiveDetail = LiveCalculator.getLiveDetailByDeck(
-            baseDeck,
-            musicMeta,
-            liveType,
-            skillDetailsMin
-        );
-        minScore = minLiveDetail.score;
-
+        if (liveType === LiveType.SOLO) {
+            maxScore = scoreSoloSkillOrder(musicMeta, totalPower, maxOrderSkills, maxSkills[0]);
+            minScore = scoreSoloSkillOrder(musicMeta, totalPower, minOrderSkills, skillLeader);
+        } else {
+            const deck = createDeckDetail(totalPower, userSkills);
+            maxScore = LiveCalculator.getLiveDetailByDeck(deck, musicMeta, liveType, constructSkillDetails(maxOrderSkills, deck.cards)).score;
+            minScore = LiveCalculator.getLiveDetailByDeck(deck, musicMeta, liveType, constructSkillDetails(minOrderSkills, deck.cards)).score;
+        }
     } catch (e) {
         console.error('Calculator: Error calculating score with library', e);
         return null;
@@ -181,6 +167,34 @@ export const calculateScoreRange = (input, liveType = LiveType.AUTO) => {
         maxPermutation: maxOrderSkills,
         skillCoeffs: skillScoreCoeffs // Return raw coefficients for visualization
     };
+};
+
+// Each member activates once, then the leader activates again in the sixth slot.
+const scoreSoloSkillOrder = (musicMeta, power, order, leader) => coefficientScore(
+    musicMeta, { power, skills: [...order, leader] }
+);
+
+export const calculateAutoLiveResult = (musicMeta, deck, energyUsed) => {
+    if (!musicMeta) return null;
+    const score = calculateScoreRange({
+        songId: musicMeta.music_id,
+        difficulty: musicMeta.difficulty,
+        totalPower: numberOrDefault(deck.totalPower, 293231),
+        skillLeader: numberOrDefault(deck.skillLeader, 120),
+        skillMember2: numberOrDefault(deck.skillMember2, 100),
+        skillMember3: numberOrDefault(deck.skillMember3, 100),
+        skillMember4: numberOrDefault(deck.skillMember4, 100),
+        skillMember5: numberOrDefault(deck.skillMember5, 100),
+        musicMeta,
+    }, LiveType.AUTO);
+    if (!score) return null;
+
+    const eventBonus = numberOrDefault(deck.eventBonus, 250);
+    const multiplier = getAutoEventPointMultiplier(energyUsed);
+    const eventPoint = value => EventCalculator.getEventPoint(
+        LiveType.AUTO, EventType.MARATHON, value, musicMeta.event_rate, eventBonus, multiplier
+    );
+    return { ...score, minEventPoint: eventPoint(score.min), maxEventPoint: eventPoint(score.max) };
 };
 
 export const calculateScoreForSkillOrder = (input, orderedSkills, liveType = LiveType.AUTO) => {
@@ -217,10 +231,10 @@ export const calculateScoreForSkillOrder = (input, orderedSkills, liveType = Liv
         && sortedUserSkills.every((skill, index) => skill === sortedOrderedSkills[index]);
     if (!hasSameSkills) return null;
 
-    const baseDeck = createDeckDetail(Number(totalPower), userSkills);
-    const skillDetails = constructSkillDetails(normalizedOrder, baseDeck.cards);
-
     try {
+        if (liveType === LiveType.SOLO) return scoreSoloSkillOrder(musicMeta, Number(totalPower), normalizedOrder, userSkills[0]);
+        const baseDeck = createDeckDetail(Number(totalPower), userSkills);
+        const skillDetails = constructSkillDetails(normalizedOrder, baseDeck.cards);
         return LiveCalculator.getLiveDetailByDeck(
             baseDeck,
             musicMeta,

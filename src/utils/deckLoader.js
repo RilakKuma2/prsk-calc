@@ -46,9 +46,12 @@ function buildDeckUrl(apiBase, friendCode, eventOverride = {}) {
     return `${apiBase}/${friendCode}${query ? `?${query}` : ''}`;
 }
 
-async function fetchDeckFromApi(apiBase, friendCode, eventOverride, serverName, skillLevels = null) {
+async function fetchDeckFromApi(apiBase, friendCode, eventOverride, serverName, skillLevels, signal) {
     const startedAt = Date.now();
     const controller = new AbortController();
+    if (signal?.aborted) throw new DOMException('Request cancelled', 'AbortError');
+    const abort = () => controller.abort();
+    signal?.addEventListener('abort', abort, { once: true });
     const timer = setTimeout(() => controller.abort(), 30000);
     try {
         const url = buildDeckUrl(apiBase, friendCode, eventOverride);
@@ -75,6 +78,7 @@ async function fetchDeckFromApi(apiBase, friendCode, eventOverride, serverName, 
         return { ok: false, code: `${serverName}: ${controller.signal.aborted ? 'D04 (30초 응답 시간 초과)' : 'D03 (연결 오류 또는 CORS 차단)'}` };
     } finally {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
         console.info('[친구코드 불러오기]', serverName, skillLevels ? '스킬 레벨 포함' : '기본', `${Date.now() - startedAt}ms`);
     }
 }
@@ -95,18 +99,22 @@ async function fetchDeckFromApi(apiBase, friendCode, eventOverride, serverName, 
  *   loadedVSBloomFesMembers: object,
  * }>}
  */
-export async function loadDeckFromFriendCode(friendCode, eventOverride = {}, onProgress = () => {}, { skillLevels = null } = {}) {
+export async function loadDeckFromFriendCode(friendCode, eventOverride = {}, onProgress = () => {}, { skillLevels = null, signal, requestId } = {}) {
     const server = getSelectedServer();
     const { deckApi, deckFallbackApi, isKorean } = getServerConfig(server);
-    onProgress('primary');
+    const checkActive = () => { if (signal?.aborted) throw new DOMException('Request cancelled', 'AbortError'); };
+    checkActive();
+    onProgress('primary', requestId);
     // 스킬 레벨 업로드는 일본판 기본 서버만 지원합니다. 한국판·보조 서버는 기존 조회를 사용합니다.
-    const primary = await fetchDeckFromApi(deckApi, friendCode, eventOverride, isKorean ? '한국 서버' : '기본 서버', isKorean ? null : skillLevels);
+    const primary = await fetchDeckFromApi(deckApi, friendCode, eventOverride, isKorean ? '한국 서버' : '기본 서버', isKorean ? null : skillLevels, signal);
+    checkActive();
     if (server !== getSelectedServer()) throw new Error('서버가 변경되었습니다. 다시 불러와 주세요.');
     if (primary.ok) return primary.data;
 
     if (!deckFallbackApi) throw new Error(primary.code);
-    onProgress('fallback');
-    const fallback = await fetchDeckFromApi(deckFallbackApi, friendCode, eventOverride, '보조 서버');
+    onProgress('fallback', requestId);
+    const fallback = await fetchDeckFromApi(deckFallbackApi, friendCode, eventOverride, '보조 서버', null, signal);
+    checkActive();
     if (server !== getSelectedServer()) throw new Error('서버가 변경되었습니다. 다시 불러와 주세요.');
     if (fallback.ok) return fallback.data;
 

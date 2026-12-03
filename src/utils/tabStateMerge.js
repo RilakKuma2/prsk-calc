@@ -6,7 +6,7 @@ const record = value => Boolean(value) && typeof value === 'object' && !Array.is
 const controls = new Set(['schemaVersion', 'selectedCharacterId', 'currentPreset', 'activeDeck', 'activeDeckNum', 'activeResultView', 'isComparisonMode']);
 const fields = {
   challenge: ['challengeProfiles', ...CHALLENGE_PROFILE_FIELDS],
-  fire: ['autoTimeEnergy', 'autoTimeHours', 'autoTimeMinutes', 'currentNaturalFire', 'fireCurrentLevel', 'fireLiveRank', 'fireRemainingExp', 'firea', 'fires2', 'isLevelUpBonusEnabled', 'mySekaiScore', 'refreshEventRemainingHours', 'refreshEventRemainingMinutes', 'refreshGaugePercent', 'refreshPlaysPerHour', 'refreshSongId', 'refreshTargetGaugePercent', 'rounds1', 'score1', 'score2', 'score3', 'worldPass'],
+  fire: ['autoTimeEnergy', 'autoTimeHours', 'autoTimeMinutes', 'currentNaturalFire', 'fireCurrentLevel', 'fireLiveRank', 'fireRemainingExp', 'firea', 'fires2', 'isLevelUpBonusEnabled', 'manualScore3', 'mySekaiScore', 'refreshEventRemainingHours', 'refreshEventRemainingMinutes', 'refreshGaugePercent', 'refreshPlaysPerHour', 'refreshSongId', 'refreshTargetGaugePercent', 'rounds1', 'score1', 'score2', 'score3', 'worldPass'],
   amatsuyu: ['amatsuyuCurrentLevel', 'amatsuyuCurrentPoints', 'amatsuyuTargetLevel', 'gachaSealCount', 'hasCurrentYearCard', 'pastCardsOwned'],
   scoreArt: ['allowNonMod5', 'currentEP', 'maxBonus', 'maxEnvyScore', 'maxPower', 'targetEP', 'zeroScoreOnly'],
   level: ['currentExp', 'currentLevel', 'fires', 'kizunaPresets', 'playerLevelCalculator', 'rank', 'targetLevel'],
@@ -39,7 +39,11 @@ export function mergeFilled(preferred, other) {
 
 // Ignore generated empty forms and selector changes when recording input time.
 export function hasInputChange(previous, next) {
-  if (record(next)) return Object.keys(next).some(key => !controls.has(key) && key !== SURVEY_TAB_TIMES && hasInputChange(previous?.[key], next[key]));
+  if (record(next)) {
+    const keys = new Set([...Object.keys(record(previous) ? previous : {}), ...Object.keys(next)]);
+    return [...keys].some(key => !controls.has(key) && key !== SURVEY_TAB_TIMES
+      && (Object.hasOwn(next, key) ? hasInputChange(previous?.[key], next[key]) : filled(previous[key])));
+  }
   if (!filled(next) || (previous == null && (next === false || next === 0))) return false;
   return JSON.stringify(previous) !== JSON.stringify(next);
 }
@@ -56,7 +60,7 @@ const tabFilled = (data, tab) => filled(inputPayload(tabData(data, tab)));
 export function stampSurveyTabs(previous, next, now = Date.now()) {
   if (previous === next || !record(next)) return next;
   const times = mergeTabTimes(previous?.[SURVEY_TAB_TIMES], next[SURVEY_TAB_TIMES]);
-  const tabs = new Set(Object.keys(next).filter(key => key !== SURVEY_TAB_TIMES && !controls.has(key)).map(surveyTab));
+  const tabs = new Set([...Object.keys(previous || {}), ...Object.keys(next)].filter(key => key !== SURVEY_TAB_TIMES && !controls.has(key)).map(surveyTab));
   for (const tab of tabs) if (hasInputChange(tabData(previous || {}, tab), tabData(next, tab))) times[tab] = Math.max(now, (times[tab] || 0) + 1);
   return Object.keys(times).length ? { ...next, [SURVEY_TAB_TIMES]: times } : next;
 }
@@ -87,9 +91,39 @@ export function mergeSurveyData(local = {}, remote = {}, context = {}) {
   return record(result.challengeProfiles) ? mirrorActiveChallengePreset(result, createChallengeProfiles(result)) : result;
 }
 
+const rankInputKeys = ['charRankInputs', 'charRankImported', 'charRankAddInputs'];
+const rankResetKey = 'charRankResetAt';
+const parseRecord = text => {
+  try { const value = JSON.parse(text); return record(value) ? value : {}; } catch { return {}; }
+};
+
+function applyRankResets(entries, oppositeMarkers, rankTime) {
+  const result = { ...entries };
+  for (const key of rankInputKeys) {
+    if (!entries[key]) continue;
+    const values = parseRecord(entries[key]);
+    for (const [id, marker] of Object.entries(oppositeMarkers)) {
+      const resetAt = Math.max(marker?.all || 0, key === 'charRankAddInputs' ? marker?.added || 0 : 0);
+      if (resetAt && resetAt >= rankTime && Object.hasOwn(values, id)) {
+        delete values[id];
+        result[key] = JSON.stringify(values);
+      }
+    }
+  }
+  return result;
+}
+
 export function mergeStorageEntries(local = {}, remote = {}, localTimes = {}, remoteTimes = {}, context = {}) {
+  const localResets = parseRecord(local[rankResetKey]), remoteResets = parseRecord(remote[rankResetKey]);
+  local = applyRankResets(local, remoteResets, tabTime(localTimes, 'rank', context.localUpdatedAt));
+  remote = applyRankResets(remote, localResets, tabTime(remoteTimes, 'rank', context.remoteUpdatedAt));
   const entries = {};
   for (const key of new Set([...Object.keys(remote), ...Object.keys(local)])) {
+    if (key === rankResetKey) {
+      const ids = [...new Set([...Object.keys(localResets), ...Object.keys(remoteResets)])].sort();
+      entries[key] = JSON.stringify(Object.fromEntries(ids.map(id => [id, mergeTabTimes(localResets[id], remoteResets[id])])));
+      continue;
+    }
     if (!(key in local)) { entries[key] = remote[key]; continue; }
     if (!(key in remote)) { entries[key] = local[key]; continue; }
     const tab = storageTab(key), lt = tabTime(localTimes, tab, context.localUpdatedAt), rt = tabTime(remoteTimes, tab, context.remoteUpdatedAt);

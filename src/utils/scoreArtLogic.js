@@ -77,7 +77,8 @@ export const generateOptions = (csvData, maxBonus, zeroScoreOnly, maxPower = nul
     const mySekaiOptions = [];
 
     // Calculate Envy Score Limit (default 100 -> 1,000,000)
-    const envyScoreLimit = (maxEnvyScore && !isNaN(maxEnvyScore)) ? maxEnvyScore * 10000 : 1000000;
+    const limit = maxEnvyScore == null || String(maxEnvyScore).trim() === '' ? NaN : Number(maxEnvyScore);
+    const envyScoreLimit = Number.isFinite(limit) ? limit * 10000 : 1000000;
 
     // 1. Envy Options
     for (const [baseEP, details] of csvData.entries()) {
@@ -272,7 +273,7 @@ export const solveScoreArt = (gap, { envyOptions, mySekaiOptions }, allowNonMod5
 
                 for (let i = startIdx; i < currentEnvyOptions.length; i++) {
                     const opt = currentEnvyOptions[i];
-                    if (opt.ep > rem) continue; // Descending sort: must continue, not break
+                    if (opt.ep <= 0 || opt.ep > rem || !envyReachable[rem - opt.ep]) continue;
 
                     let newDistinctCount = distinctCount;
                     if (combo.length === 0 || combo[combo.length - 1].ep !== opt.ep) {
@@ -297,14 +298,18 @@ export const solveScoreArt = (gap, { envyOptions, mySekaiOptions }, allowNonMod5
         // 2. Reachability Check
         const MAX_ENVY_SEARCH = 50000;
         const dpLimit = Math.min(gap, MAX_ENVY_SEARCH);
-        const envyReachable = new Array(dpLimit + 1).fill(false);
-        envyReachable[0] = true;
-        for (const opt of currentEnvyOptions) {
-            if (opt.ep > dpLimit) continue;
-            for (let s = opt.ep; s <= dpLimit; s++) {
-                if (envyReachable[s - opt.ep]) envyReachable[s] = true;
+        const envyReachable = new Uint8Array(gap + 1);
+        envyReachable[0] = 1;
+        for (let points = 1; points <= gap; points++) {
+            for (const opt of currentEnvyOptions) {
+                if (opt.ep > 0 && opt.ep <= points && envyReachable[points - opt.ep]) {
+                    envyReachable[points] = 1;
+                    break;
+                }
             }
         }
+
+        const envyOnly = envyReachable[gap] ? findEnvyCombinations(gap).slice(0, maxSolutions) : [];
 
         // 3. Tiered Search
         const thresholds = [];
@@ -318,7 +323,7 @@ export const solveScoreArt = (gap, { envyOptions, mySekaiOptions }, allowNonMod5
 
         for (const threshold of thresholds) {
             for (const mOpt of mySekaiOptions) {
-                const minCount = Math.max(0, Math.ceil((gap - threshold) / mOpt.ep));
+                const minCount = Math.max(1, Math.ceil((gap - threshold) / mOpt.ep));
                 const maxCount = Math.floor(gap / mOpt.ep);
 
                 for (let count = maxCount; count >= minCount; count--) {
@@ -347,7 +352,9 @@ export const solveScoreArt = (gap, { envyOptions, mySekaiOptions }, allowNonMod5
             }
             if (solutions.length >= maxSolutions) break;
         }
-        return solutions;
+        // Keep an Envy-only result when mixed results fill the per-EP quota.
+        if (envyOnly.length === 0) return solutions;
+        return [envyOnly[0], ...solutions, ...envyOnly.slice(1)];
     };
 
     // Iterative Ban-and-Search
@@ -368,7 +375,7 @@ export const solveScoreArt = (gap, { envyOptions, mySekaiOptions }, allowNonMod5
 
         if (newSolutions.length === 0) break;
 
-        let addedCount = 0;
+        const previousBanCount = bannedEnvyEps.size;
         for (const sol of newSolutions) {
             // Find max Envy EP in this solution
             let maxEnvyEp = 0;
@@ -380,20 +387,13 @@ export const solveScoreArt = (gap, { envyOptions, mySekaiOptions }, allowNonMod5
             if (count < MAX_PER_TYPE) {
                 finalSolutions.push(sol);
                 diversityCounts.set(maxEnvyEp, count + 1);
-                addedCount++;
             } else {
                 // Saturated: Ban this Envy EP for next iterations
                 bannedEnvyEps.add(maxEnvyEp);
             }
         }
 
-        if (finalSolutions.length >= TARGET_TOTAL) break;
-        if (addedCount === 0 && bannedEnvyEps.size > 0) {
-            // If we didn't add anything but have bans, it means the top results were ALL banned types.
-            // The loop will naturally continue with bans in place, forcing new results next time.
-            // But if we truly made NO progress and have nothing else to ban (or everything is banned), we stop.
-            // For now, let's just continue.
-        }
+        if (finalSolutions.length >= TARGET_TOTAL || bannedEnvyEps.size === previousBanCount) break;
     }
 
     return finalSolutions;

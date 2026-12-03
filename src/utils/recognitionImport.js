@@ -45,15 +45,35 @@ export function projectRecognizedCards(value,fields) {
         if(JSON.stringify(next)!==JSON.stringify(slots)&&!writeJsonStorage(key,next))throw Error(uiText('덱 프리셋을 저장하지 못했어요.'));
     }
 }
-export function projectRecognizedNui(snapshot,manifest,nuiBonuses) {
-    const owned=snapshot.presets[snapshot.currentPreset]?.ownedFixtures||{};
-    const entries=manifest.entries.filter(entry=>owned[entry.fixtureId]);
-    const bonuses=nuiBonuses(entries,manifest.bonusRules),known=new Set(entries.flatMap(entry=>(entry.bonuses||[]).map(b=>b.characterId)));
-    if(!known.size)return;
-    const num=readStorageItem('ebc_active_area_preset','1'),preset=['1','2','3'].includes(num)?num:'1';
-    const settings=readJsonStorage(`ebc_area_preset_${preset}`,{}),characters={...settings.characters};
-    for(const bonus of bonuses)if(known.has(bonus.characterId))characters[bonus.characterId]={...characters[bonus.characterId],nui:bonus.percent};
-    if(!writeJsonStorage(`ebc_area_preset_${preset}`,{...settings,characters}))throw Error(uiText('누이구루미 보너스를 저장하지 못했어요.'));
+export function projectRecognizedNui(snapshot, manifest, nuiBonuses) {
+    const owned = snapshot.presets[snapshot.currentPreset]?.ownedFixtures || {};
+    const entries = manifest?.entries.filter(entry => owned[entry.fixtureId]) || [];
+    const known = new Set(entries.flatMap(entry => (entry.bonuses || []).map(bonus => Number(bonus.characterId))));
+    const selected = readStorageItem('ebc_active_area_preset', '1');
+    const presets = ['1', '2', '3'];
+    const active = presets.includes(selected) ? selected : '1';
+    const bonuses = entries.length ? nuiBonuses(entries, manifest.bonusRules) : [];
+    for (const preset of presets) {
+        const key = `ebc_area_preset_${preset}`;
+        const settings = readJsonStorage(key, {}), characters = { ...settings.characters };
+        for (const [id, character] of Object.entries(characters)) {
+            const source = character?.nuiFromRecognition;
+            if (source && (preset === active || source === snapshot.currentPreset) && !known.has(Number(id))) {
+                const updated = { ...character, nui: 0 };
+                delete updated.nuiFromRecognition;
+                characters[id] = updated;
+            }
+        }
+        if (preset === active) {
+            for (const bonus of bonuses) {
+                if (known.has(Number(bonus.characterId))) {
+                    characters[bonus.characterId] = { ...characters[bonus.characterId], nui: bonus.percent, nuiFromRecognition: snapshot.currentPreset };
+                }
+            }
+        }
+        if (JSON.stringify(characters) !== JSON.stringify(settings.characters || {})
+            && !writeJsonStorage(key, { ...settings, characters })) throw Error(uiText('누이구루미 보너스를 저장하지 못했어요.'));
+    }
 }
 
 export function projectRecognizedAreas(value, fields) {

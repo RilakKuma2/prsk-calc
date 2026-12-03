@@ -5,20 +5,27 @@ import { createMysekaiStorageAdapter, normalizeMysekaiSnapshot, isMysekaiSnapsho
 import { loadRecognitionState, projectRecognizedNui, RECOGNITION_UPDATED } from '../../utils/recognitionImport';
 import { uiText, useUiText } from '../../utils/uiText';
 
-export default function MysekaiChecklistSync({ paused }) {
+export default function MysekaiChecklistSync({ paused, localPollMs }) {
     const tx = useUiText();
     const { user } = useAuth(), [error, setError] = useState(''), [retry, setRetry] = useState(0), projected = useRef('');
     const storage = useMemo(() => createMysekaiStorageAdapter(), []);
     const sync = useAccountState({ namespace: MYSEKAI_SYNC_NAMESPACE, storage, normalize: normalizeMysekaiSnapshot, validate: isMysekaiSnapshot,
         isEmpty: value => getMysekaiSnapshotStats(value).total === 0,
         hasLocalOnly: hasLocalMysekaiItems, isConflict: hasMysekaiConflict, merge: mergeMysekaiSnapshots,
-        enabled: !paused && Boolean(user), localPollMs: 500, refreshOnFocus: true, flushOnHide: true, logLabel: '가구 · 대사 정보' });
-    const { acceptExternalSave, value, status } = sync;
+        enabled: !paused && Boolean(user), localPollMs, refreshOnFocus: true, flushOnHide: true, logLabel: '가구 · 대사 정보' });
+    const { acceptExternalSave, setValue, value, status } = sync;
     useEffect(() => {
         const saved = event => { const info = event.detail || {}; if (info.userId === user?.id && isMysekaiSnapshot(info.local)) acceptExternalSave(info.local, info.snapshot); };
         window.addEventListener('mysekai-recognition-saved', saved);
         return () => window.removeEventListener('mysekai-recognition-saved', saved);
     }, [user?.id, acceptExternalSave]);
+    useEffect(() => {
+        const restored = event => {
+            if (JSON.stringify(value) !== JSON.stringify(event.detail)) setValue(event.detail);
+        };
+        window.addEventListener('mysekai-checklist-restored', restored);
+        return () => window.removeEventListener('mysekai-checklist-restored', restored);
+    }, [value, setValue]);
     useEffect(() => {
         if (paused || !['ready', 'local-only'].includes(status)) return;
         const signature = JSON.stringify([user?.id, value]);
@@ -31,6 +38,8 @@ export default function MysekaiChecklistSync({ paused }) {
                 const manifest = await response.json();
                 if (!live) return;
                 projectRecognizedNui(value, manifest, runtime.nuiBonuses);
+            } else {
+                projectRecognizedNui(value);
             }
             if (!live) return;
             projected.current = signature; setError('');

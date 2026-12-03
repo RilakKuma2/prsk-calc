@@ -12,17 +12,17 @@ import {
   searchSongOptionsSync,
 } from '../utils/dataLoader';
 import { InputTableWrapper, InputRow } from './common/InputComponents';
-import { calculateScoreRange } from '../utils/calculator';
+import { calculateAutoLiveResult, calculateScoreRange } from '../utils/calculator';
 import { calculateNoteScore } from '../utils/noteScoreClient';
 import { useTranslation } from '../contexts/LanguageContext';
 import {
   AUTO_ENERGY_OPTIONS,
   calculateMySekaiEnergyScore,
-  getAutoEventPointMultiplier,
   getEventPointMultiplier,
   normalizeAutoEnergy,
 } from '../utils/autoEnergy';
 import { numberOrDefault } from '../utils/numbers';
+import { getDeckSkillRanges } from '../utils/deckUtils';
 import {
   POWER_AUTO_SONG_OPTIONS,
   getPowerAutoSong,
@@ -30,6 +30,7 @@ import {
 import CustomSelectDropdown from './common/CustomSelectDropdown';
 import { useUiText } from '../utils/uiText';
 
+const LOST_AND_FOUND_ID = 226;
 const ENVY_REFRESH_GAUGE = 0.199818182;
 const MY_SEKAI_1PERCENT_STAMINA = 94.3;
 
@@ -207,7 +208,7 @@ const InternalValueCalculator = ({ t, onClose, onApply, isComparisonMode, isDeta
   );
 };
 
-const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
+const PowerTab = ({ surveyData, setSurveyData, hideInputs = false, isActive = true }) => {
   const { t, language } = useTranslation();
   const tx = useUiText();
   const skillPush = surveyData.skillPush === true;
@@ -255,6 +256,14 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
   // null | 'multi' | 'solo' — 두 버튼이 같은 전곡 점수표를 라이브 종류만 바꿔 연다.
   const [allSongsTableMode, setAllSongsTableMode] = useState(null);
   const toggleAllSongsTable = (mode) => setAllSongsTableMode(current => (current === mode ? null : mode));
+  const isSoloTable = allSongsTableMode === 'solo';
+  const soloDeckNum = hideInputs && isComparisonMode ? 1 : (surveyData.activeDeckNum || 1);
+  const soloDeck = surveyData.unifiedDecks?.[`deck${soloDeckNum}`] ?? surveyData.autoDeck;
+  const autoDeckA = hideInputs ? soloDeck : surveyData.autoDeck;
+  const autoDeckB = surveyData.unifiedDecks?.deck2;
+  const soloSkills = useMemo(() => getDeckSkillRanges(soloDeck), [soloDeck]);
+  const soloPower = (hideInputs && soloDeck ? deckPowerInput(soloDeck) : power) || '29.3231';
+  const soloEffi = (hideInputs && soloDeck ? toInputString(soloDeck.eventBonus) : effi) || '250';
   const [musicMetasLoadVersion, setMusicMetasLoadVersion] = useState(0);
 
   // Detailed Input State
@@ -272,6 +281,7 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
   const setDetailedSkillsB = (val) => setSurveyData(prev => ({ ...prev, detailedSkillsB: typeof val === 'function' ? val(prev.detailedSkillsB || { encore: '', member1: '', member2: '', member3: '', member4: '' }) : val }));
 
   useEffect(() => {
+    if (!isActive || musicMetasLoadVersion > 0) return;
     let cancelled = false;
     preloadMiniMusicMetas().then(() => {
       if (!cancelled) {
@@ -282,9 +292,7 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
     return () => {
       cancelled = true;
     };
-  }, []);
-
-
+  }, [isActive, musicMetasLoadVersion]);
 
   const [showCalculator, setShowCalculator] = useState(false);
 
@@ -413,7 +421,7 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
   };
 
   useEffect(() => {
-    if (!selectedSong || getMusicMetaSync(selectedSong.id, searchDifficulty)) return undefined;
+    if (!isActive || !selectedSong || getMusicMetaSync(selectedSong.id, searchDifficulty)) return undefined;
 
     let cancelled = false;
     getMusicMetas().then(() => {
@@ -423,13 +431,15 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
     return () => {
       cancelled = true;
     };
-  }, [selectedSong, searchDifficulty]);
+  }, [isActive, selectedSong, searchDifficulty]);
 
   useEffect(() => {
+    if (!isActive) return;
     const controller = new AbortController();
+    const autoMusicMeta = getMusicMetaSync(selectedPowerAutoSong.songId, selectedPowerAutoSong.difficulty);
     const inputsList = [
       {
-        p: power, e: effi, i: internalValue, skills: detailedSkills,
+        p: power, e: effi, i: internalValue, skills: detailedSkills, autoDeck: autoDeckA,
         setLo: setLoAndFoundScore, setEn: setEnvyScore, setOm: setOmakaseScore, setCr: setCreationMythScore, setMs: setMySekaiScore, setNextMs: setNextMySekaiOptions, setCust: setCustomScore, setEn10: setEnvy10FireScore,
         calcEff: true
       }
@@ -437,13 +447,13 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
 
     if (isComparisonMode) {
       inputsList.push({
-        p: powerB, e: effiB, i: internalValueB, skills: detailedSkillsB,
+        p: powerB, e: effiB, i: internalValueB, skills: detailedSkillsB, autoDeck: autoDeckB,
         setLo: setLoAndFoundScoreB, setEn: setEnvyScoreB, setOm: setOmakaseScoreB, setCr: setCreationMythScoreB, setMs: setMySekaiScoreB, setNextMs: setNextMySekaiOptionsB, setCust: setCustomScoreB, setEn10: setEnvy10FireScoreB,
         calcEff: false
       });
     }
 
-    inputsList.forEach(({ p, e, i, skills, setLo, setEn, setOm, setCr, setMs, setNextMs, setCust, setEn10, calcEff }) => {
+    inputsList.forEach(({ p, e, i, skills, autoDeck, setLo, setEn, setOm, setCr, setMs, setNextMs, setCust, setEn10, calcEff }) => {
       // Logic for defaulting:
       // If p, e, or i are empty strings, fallback to the deck's auto/saved values.
       // We need to know if we are processing A or B (calcEff is true for A, false for B)
@@ -473,7 +483,7 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
       }
 
       const powerVal = parseFloat((p === '' ? defaultPower : p) || '29.3231');
-      const effiVal = parseInt((e === '' ? defaultEffi : e) || '250', 10);
+      const effiVal = numberOrDefault(e, numberOrDefault(defaultEffi, 250));
 
       // For Internal Value, getSkillsArray uses 'i' directly.
       // We pass the defaulted 'i' instead.
@@ -482,7 +492,7 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
       const skillsArray = getSkillsArray(isDetailedInput, skills, iVal);
 
       // Helper functions for score calculation
-      const getScoreRange = (pVal, skillsArr, songId, difficulty, liveType, fireCount) => {
+      const getScoreRange = (pVal, skillsArr, songId, difficulty, liveType, fireCount, { maxSkills, eventBonus = effiVal } = {}) => {
         try {
           const input = {
             songId: songId,
@@ -494,6 +504,7 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
             skillMember4: skillsArr[3],
             skillMember5: skillsArr[4],
             skillPush,
+            maxSkills,
           };
 
           const result = calculateScoreRange(input, liveType);
@@ -502,16 +513,14 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
           const musicMeta = getMusicMetaSync(songId, difficulty);
           if (!musicMeta) return { min: 0, max: 0 };
 
-          const multiplier = liveType === LiveType.AUTO
-            ? getAutoEventPointMultiplier(fireCount)
-            : getEventPointMultiplier(fireCount);
+          const multiplier = getEventPointMultiplier(fireCount);
 
           const minEP = EventCalculator.getEventPoint(
             liveType,
             EventType.MARATHON,
             result.min,
             musicMeta.event_rate,
-            effiVal,
+            eventBonus,
             multiplier
           );
 
@@ -520,7 +529,7 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
             EventType.MARATHON,
             result.max,
             musicMeta.event_rate,
-            effiVal,
+            eventBonus,
             multiplier
           );
 
@@ -557,52 +566,44 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
             if (!controller.signal.aborted) targets.forEach(([setScore]) => setScore({ noteError: true }));
           });
       };
-      calculateMainSong(226, 'hard', [[setLo, fireCounts.loAndFound]]);
+      calculateMainSong(LOST_AND_FOUND_ID, 'hard', [[setLo, fireCounts.loAndFound]]);
       calculateMainSong(74, 'expert', [[setEn, fireCounts.envy], [setEn10, 10]]);
 
       // 3. Omakase (ID 572, Master, Multi)
       setOm(getScoreRange(powerVal, skillsArray, 572, 'master', LiveType.MULTI, fireCounts.omakase));
 
-      // 4. Selected Auto song - fixed 100% skills
-      setCr(getScoreRange(
-        powerVal,
-        [100, 100, 100, 100, 100],
-        selectedPowerAutoSong.songId,
-        selectedPowerAutoSong.difficulty,
-        LiveType.AUTO,
-        fireCounts.creationMyth
-      ));
+      const autoScoreDeck = hideInputs && autoDeck ? autoDeck : {
+        ...autoDeck,
+        totalPower: Math.round(powerVal * 10000),
+        eventBonus: numberOrDefault(e, numberOrDefault(autoDeck?.eventBonus, 250)),
+      };
+      const autoResult = calculateAutoLiveResult(autoMusicMeta, autoScoreDeck, fireCounts.creationMyth);
+      setCr({ min: autoResult?.minEventPoint ?? 0, max: autoResult?.maxEventPoint ?? 0 });
 
       // 5. Custom Song
       if (selectedSong) {
-        setCust(getScoreRange(powerVal, skillsArray, selectedSong.id, searchDifficulty, LiveType.MULTI, fireCounts.custom || 5));
+        setCust(getScoreRange(powerVal, skillsArray, selectedSong.id, searchDifficulty, LiveType.MULTI, fireCounts.custom ?? 5));
       } else {
         setCust({ min: 0, max: 0 });
       }
 
       if (calcEff) {
         // Calculate Efficiencies (Only for A)
-        const loAndFoundPlus1 = getScoreRange(powerVal + 1, skillsArray, 186, 'hard', LiveType.MULTI, 5);
-        const creationMythPlus1 = getScoreRange(
-          powerVal + 1,
-          [100, 100, 100, 100, 100],
-          selectedPowerAutoSong.songId,
-          selectedPowerAutoSong.difficulty,
-          LiveType.AUTO,
-          1
-        );
-        const appendPlus1 = getScoreRange(powerVal + 1, [100, 100, 100, 100, 100], 488, 'append', LiveType.SOLO, 1);
+        const loAndFoundPlus1 = getScoreRange(powerVal + 1, skillsArray, LOST_AND_FOUND_ID, 'hard', LiveType.MULTI, 5);
+        const autoBase = calculateAutoLiveResult(autoMusicMeta, autoScoreDeck, 1)?.minEventPoint ?? 0;
+        const autoPlus1 = calculateAutoLiveResult(autoMusicMeta, {
+          ...autoScoreDeck, totalPower: numberOrDefault(autoScoreDeck.totalPower, 293231) + 10000,
+        }, 1)?.minEventPoint ?? 0;
+        const soloPowerVal = numberOrDefault(soloPower, 29.3231);
+        const soloEffiVal = numberOrDefault(soloEffi, 250);
+        const getSoloAppendRange = pVal => getScoreRange(pVal, soloSkills.min, 488, 'append', LiveType.SOLO, 1, {
+          maxSkills: soloSkills.max,
+          eventBonus: soloEffiVal,
+        });
+        const appendPlus1 = getSoloAppendRange(soloPowerVal + 1);
 
-        const loAndFoundBase = getScoreRange(powerVal, skillsArray, 186, 'hard', LiveType.MULTI, 5);
-        const creationMythBase = getScoreRange(
-          powerVal,
-          [100, 100, 100, 100, 100],
-          selectedPowerAutoSong.songId,
-          selectedPowerAutoSong.difficulty,
-          LiveType.AUTO,
-          1
-        );
-        const appendBase = getScoreRange(powerVal, [100, 100, 100, 100, 100], 488, 'append', LiveType.SOLO, 1);
+        const loAndFoundBase = getScoreRange(powerVal, skillsArray, LOST_AND_FOUND_ID, 'hard', LiveType.MULTI, 5);
+        const appendBase = getSoloAppendRange(soloPowerVal);
 
         let newMultiEff = 0;
         if (loAndFoundBase.max > 0) {
@@ -611,14 +612,14 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
         setMultiEff(newMultiEff);
 
         let newAutoEff = 0;
-        if (creationMythBase.max > 0) {
-          newAutoEff = (100 + effiVal) * (creationMythPlus1.max / creationMythBase.max - 1);
+        if (autoBase > 0) {
+          newAutoEff = (100 + numberOrDefault(autoScoreDeck.eventBonus, 250)) * (autoPlus1 / autoBase - 1);
         }
         setAutoEff(newAutoEff);
 
         let newSoloEff = 0;
         if (appendBase.max > 0) {
-          newSoloEff = (100 + effiVal) * (appendPlus1.max / appendBase.max - 1);
+          newSoloEff = (100 + soloEffiVal) * (appendPlus1.max / appendBase.max - 1);
         }
         setSoloEff(newSoloEff);
       }
@@ -683,7 +684,7 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
 
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [power, effi, internalValue, isDetailedInput, detailedSkills, detailedSkillsB, fireCounts, isComparisonMode, powerB, effiB, internalValueB, selectedSong, selectedPowerAutoSong, searchDifficulty, musicMetasLoadVersion, skillPush, skillFeverDelayMs]);
+  }, [isActive, power, effi, internalValue, isDetailedInput, detailedSkills, detailedSkillsB, fireCounts, isComparisonMode, powerB, effiB, internalValueB, selectedSong, selectedPowerAutoSong, searchDifficulty, musicMetasLoadVersion, skillPush, skillFeverDelayMs, soloPower, soloEffi, soloSkills, autoDeckA, autoDeckB, hideInputs]);
 
   const handleDetailedChange = (key, value) => {
     const val = parseInt(value) || 0;
@@ -753,15 +754,15 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
     }
   };
 
-  const renderDiff = (currentScore, otherScore) => {
+  const renderDiff = (currentScore, otherScore, scoreKey = 'max') => {
     if (!isComparisonMode || !currentScore || !otherScore) return null;
-    const currentMax = currentScore.max;
-    const otherMax = otherScore.max;
+    const current = currentScore[scoreKey];
+    const other = otherScore[scoreKey];
 
-    if (otherMax === 0) return null;
+    if (other === 0) return null;
 
-    if (currentMax > otherMax) {
-      const diffPercent = ((currentMax - otherMax) / otherMax * 100).toFixed(1);
+    if (current > other) {
+      const diffPercent = ((current - other) / other * 100).toFixed(1);
       return (
         <div className="text-[10px] text-red-500 font-bold leading-none mt-0.5">
           (+{diffPercent}%)
@@ -1537,18 +1538,18 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
                   <td className={`px-1 py-1 md:px-4 md:py-2 text-center align-middle whitespace-nowrap min-w-[80px] md:min-w-[100px] ${isComparisonMode ? 'bg-blue-50/30' : ''}`}>
                     <div className="flex flex-col items-center justify-center">
                       <span className="text-blue-600 text-base md:text-lg font-bold tracking-tight">
-                        {renderScore(creationMythScore, true)}
+                        {creationMythScore.min.toLocaleString()}
                       </span>
-                      {renderDiff(creationMythScore, creationMythScoreB)}
+                      {renderDiff(creationMythScore, creationMythScoreB, 'min')}
                     </div>
                   </td>
                   {isComparisonMode && (
                     <td className="px-1 py-1 md:px-4 md:py-2 text-center align-middle bg-red-50/30 whitespace-nowrap min-w-[80px] md:min-w-[100px]">
                       <div className="flex flex-col items-center justify-center">
                         <span className="text-red-600 text-base md:text-lg font-bold tracking-tight">
-                          {renderScore(creationMythScoreB, true)}
+                          {creationMythScoreB.min.toLocaleString()}
                         </span>
-                        {renderDiff(creationMythScoreB, creationMythScore)}
+                        {renderDiff(creationMythScoreB, creationMythScore, 'min')}
                       </div>
                     </td>
                   )}
@@ -1681,13 +1682,15 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
           </div>
 
           <AllSongsTable
+            isActive={isActive}
             isVisible={allSongsTableMode !== null}
-            isSoloMode={allSongsTableMode === 'solo'}
+            isSoloMode={isSoloTable}
             skillPush={skillPush}
             language={language}
-            power={power}
-            effi={effi}
-            skills={getSkillsArray(isDetailedInput, detailedSkills, internalValue)}
+            power={isSoloTable ? soloPower : power}
+            effi={isSoloTable ? soloEffi : effi}
+            skills={isSoloTable ? soloSkills.min : getSkillsArray(isDetailedInput, detailedSkills, internalValue)}
+            maxSkills={isSoloTable ? soloSkills.max : undefined}
           />
         </div>
 
@@ -1731,4 +1734,4 @@ const PowerTab = ({ surveyData, setSurveyData, hideInputs = false }) => {
   );
 };
 
-export default PowerTab;
+export default React.memo(PowerTab, (previous, next) => previous.isActive === false && next.isActive === false);

@@ -141,7 +141,7 @@ export default function EventDeckRecommendationModal({ request, onClose, onApply
                     <div className="event-deck-caption"><span>{tr('멀티 엔비 5불. 캔버스 제작 기준')}</span><div className="event-deck-actions">
                         <ToolbarButton className="event-deck-import-button" appearance="solid" aria-haspopup="dialog" aria-controls="recognition-import-dialog" onClick={() => setRecognitionOpen('card')}>{tr('인겜 계정정보 불러오기')}</ToolbarButton>
                         <ToolbarButton onClick={() => setView('excluded')}>{tr('미육성 카드')}{owned.length > eligibleOwned.length ? ` ${owned.length - eligibleOwned.length}` : ''}</ToolbarButton>
-                        <ToolbarButton onClick={() => setView('settings')}>{tr('에어리어')}</ToolbarButton></div></div>
+                        <ToolbarButton onClick={() => setView('settings')}>{tr('에어리어/마셐')}</ToolbarButton></div></div>
                     <p className="event-deck-guide">{tr('내부치/종합력 위주 덱은 최고효율 대비 95% 이상만')}</p>
                     {dataError && <p className="event-deck-note" role="alert">{dataError}</p>}
                     {importRequired ? <div className="event-deck-empty" role="alert"><p>{t('support.recommend_import_required')}</p></div>

@@ -9,6 +9,7 @@ import useModalAccessibility from '../hooks/useModalAccessibility';
 import { importedRankTotal } from '../utils/rankImport';
 import { RECOGNITION_UPDATED,synchronizeChallengeStage,applyRecognizedChallengeProgress } from '../utils/recognitionImport';
 import { readJsonStorage, writeJsonStorage } from '../utils/safeStorage';
+import { TAB_TIMES_KEY } from '../utils/tabStateMerge';
 import useCharacterRankTheory from '../hooks/useCharacterRankTheory';
 import { createRankMissionIndex, rankMissionStatus, challengeRankExp } from '../utils/characterRankData';
 import { getCharacterRankRewards, isMissionExpCapped } from '../utils/characterRankTheory';
@@ -135,6 +136,7 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
         (theory?.included?.[selectedCharId]?.stats || []).map(stat => [stat.type, stat])
     ), [theory, selectedCharId]);
     const [importedRanks,setImportedRanks]=useState(()=>readJsonStorage('charRankImported',{}));
+    const [resetAt, setResetAt] = useState(() => readJsonStorage('charRankResetAt', {}));
     const [inputs, setInputs] = useState({}); // { charId: { missionType: value } }
     const [addInputs, setAddInputs] = useState({}); // { charId: { missionType: value } }
     const [isLoaded, setIsLoaded] = useState(false);
@@ -167,6 +169,9 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
     };
 
     const handleConfirmReset = () => {
+        const kind = confirmModal.type;
+        const at = Math.max(Date.now(), (readJsonStorage(TAB_TIMES_KEY, {}).rank || 0) + 1);
+        setResetAt(previous => ({ ...previous, [selectedCharId]: { ...previous[selectedCharId], [kind]: at } }));
         if (confirmModal.type === 'all') {
             setImportedRanks(old=>{const next={...old};delete next[selectedCharId];return next;});
             setInputs(prev => {
@@ -200,6 +205,7 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
         // Loading a fresh tab is not an edit. In particular, do not publish empty
         // defaults while the existing account snapshot is still being fetched.
         persistedStateRef.current = {
+            charRankResetAt: JSON.stringify(readJsonStorage('charRankResetAt', {})),
             charRankInputs: JSON.stringify(savedInputs),
             charRankAddInputs: JSON.stringify(savedAddInputs),
             charRankSelectedId: JSON.stringify(selectedId),
@@ -223,7 +229,7 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
     useEffect(() => {
         if (!isLoaded) return;
         const changedEntries = {};
-        Object.entries({ charRankInputs: inputs, charRankAddInputs: addInputs, charRankSelectedId: selectedCharId,charRankImported:importedRanks })
+        Object.entries({ charRankResetAt: resetAt, charRankInputs: inputs, charRankAddInputs: addInputs, charRankSelectedId: selectedCharId,charRankImported:importedRanks })
             .forEach(([key, value]) => {
                 const serialized = JSON.stringify(value);
                 if (persistedStateRef.current[key] === serialized) return;
@@ -232,7 +238,7 @@ const CharacterRankTab = ({ surveyData, setSurveyData, onAutoStorageChange }) =>
                 changedEntries[key] = serialized;
             });
         if (Object.keys(changedEntries).length) onAutoStorageChange?.(changedEntries);
-    }, [inputs, addInputs, selectedCharId, importedRanks, isLoaded, onAutoStorageChange]);
+    }, [inputs, addInputs, selectedCharId, importedRanks, resetAt, isLoaded, onAutoStorageChange]);
 
     const toggleEx = (type) => {
         setExpandedEx(prev => {

@@ -4,6 +4,7 @@ import CharacterSelector from './common/CharacterSelector';
 import SupportCardThumbnail from './common/SupportCardThumbnail';
 import SupportCardPickerModal from './common/SupportCardPickerModal';
 import CustomSelectDropdown from './common/CustomSelectDropdown';
+import AccountImportButton from './recognition/AccountImportButton';
 import {
     parseSupportDate,
     getCardCharacterName,
@@ -23,6 +24,8 @@ import {
     writeStorageItem,
 } from '../utils/safeStorage';
 import { localizedLabel, uiText } from '../utils/uiText';
+import { CARD_COLLECTION_KEY } from '../utils/recognitionImport';
+import { hasImportedCardInfo } from '../utils/deckRecommendation';
 
 const SLOT_COUNT = 25;
 const MAIN_DECK_SLOT_COUNT = 5;
@@ -42,6 +45,16 @@ const MAIN_DECK_RARITY_MAP = MAIN_DECK_RARITY_OPTIONS.reduce((acc, option) => {
 }, {
     '': localizedLabel({ key: '', typeBonus: 0, masterRankBonus: [0, 0, 0, 0, 0, 0], canPickup: false }, '비움')
 });
+
+// Highest bonus first; ties prefer the selected character's World Link card, then newer cards.
+const compareRankedSupportCards = (a, b) => {
+    if (b.bonus !== a.bonus) return b.bonus - a.bonus;
+    if (Number(b.hasWorldLinkBonus) !== Number(a.hasWorldLinkBonus)) {
+        return Number(b.hasWorldLinkBonus) - Number(a.hasWorldLinkBonus);
+    }
+    if (b.date !== a.date) return b.date - a.date;
+    return Number(b.card.id) - Number(a.card.id);
+};
 
 const createEmptySlots = () => (
     Array.from({ length: SLOT_COUNT }, () => ({
@@ -484,14 +497,7 @@ const SupportDeckTab = () => {
                 hasWorldLinkBonus: isSupportBonusWorldLinkCard(card, selectedCharId),
                 date: parseSupportDate(card.available_from)?.getTime() || 0,
             }))
-            .sort((a, b) => {
-                if (b.bonus !== a.bonus) return b.bonus - a.bonus;
-                if (Number(b.hasWorldLinkBonus) !== Number(a.hasWorldLinkBonus)) {
-                    return Number(b.hasWorldLinkBonus) - Number(a.hasWorldLinkBonus);
-                }
-                if (b.date !== a.date) return b.date - a.date;
-                return Number(b.card.id) - Number(a.card.id);
-            });
+            .sort(compareRankedSupportCards);
 
         const theorySupportBonus = rankedCards
             .slice(0, SLOT_COUNT)
@@ -605,14 +611,7 @@ const SupportDeckTab = () => {
                 hasWorldLinkBonus: isSupportBonusWorldLinkCard(card, selectedCharId),
                 date: parseSupportDate(card.available_from)?.getTime() || 0,
             }))
-            .sort((a, b) => {
-                if (b.bonus !== a.bonus) return b.bonus - a.bonus;
-                if (Number(b.hasWorldLinkBonus) !== Number(a.hasWorldLinkBonus)) {
-                    return Number(b.hasWorldLinkBonus) - Number(a.hasWorldLinkBonus);
-                }
-                if (b.date !== a.date) return b.date - a.date;
-                return Number(b.card.id) - Number(a.card.id);
-            });
+            .sort(compareRankedSupportCards);
 
         const nextSlots = createEmptySlots();
         rankedCards.slice(0, SLOT_COUNT).forEach(({ card }, index) => {
@@ -627,6 +626,54 @@ const SupportDeckTab = () => {
             ...prev,
             [selectedCharId]: nextSlots,
         }));
+    };
+
+    // Same ranking as the theory deck, but only over cards saved by the in-game
+    // account import, each at its imported (or simulator-edited) MR and skill level.
+    const applyOwnedDeck = () => {
+        const notify = (message, type) => window.dispatchEvent(new CustomEvent('show-toast', {
+            detail: { message, type, duration: 2400 },
+        }));
+        const collection = readJsonStorage(CARD_COLLECTION_KEY, {});
+        if (!hasImportedCardInfo(collection)) {
+            notify(t('support.recommend_import_required'), 'error');
+            return;
+        }
+        const owned = new Set(collection.ownedCardIds.map(String));
+        const rankedCards = cards
+            .filter(card => (
+                owned.has(String(card.id))
+                && unitMemberIds.includes(getCardCharacterId(card))
+                && getWorldLinkSeason(card) !== 3
+            ))
+            .map(card => {
+                const id = String(card.id);
+                const detail = { ...collection.cardDetails?.[id], ...readJsonStorage(`ebc_card_stats_${id}`, {}) };
+                const masterRank = Math.min(5, Math.max(0, Math.trunc(Number(detail.masterRank)) || 0));
+                const skillLevel = Math.min(4, Math.max(1, Math.trunc(Number(detail.skillLevel)) || 1));
+                return {
+                    card,
+                    masterRank,
+                    skillLevel,
+                    bonus: calculateSupportCardBonus(card, masterRank, skillLevel, selectedCharId).total,
+                    hasWorldLinkBonus: isSupportBonusWorldLinkCard(card, selectedCharId),
+                    date: parseSupportDate(card.available_from)?.getTime() || 0,
+                };
+            })
+            .filter(entry => entry.bonus > 0)
+            .sort(compareRankedSupportCards)
+            .slice(0, SLOT_COUNT);
+
+        if (!rankedCards.length) {
+            notify(t('support.support_owned_empty').replace('{{name}}', getCardCharacterName(selectedCharId, language)), 'error');
+            return;
+        }
+        const nextSlots = createEmptySlots();
+        rankedCards.forEach(({ card, masterRank, skillLevel }, index) => {
+            nextSlots[index] = { cardId: card.id, masterRank, skillLevel };
+        });
+        setDecks(prev => ({ ...prev, [selectedCharId]: nextSlots }));
+        notify(t('support.support_owned_applied').replace('{{count}}', rankedCards.length));
     };
 
     const sortCurrentDeck = () => {
@@ -848,6 +895,10 @@ const SupportDeckTab = () => {
                     position: relative;
                 }
 
+                .support-toolbar-break {
+                    display: none;
+                }
+
                 .support-bulk-panel {
                     position: absolute;
                     top: calc(100% + 6px);
@@ -906,6 +957,37 @@ const SupportDeckTab = () => {
                     border-color: #94a3b8;
                     color: #1e293b;
                     background: #f8fafc;
+                }
+
+                .support-ghost-button:disabled {
+                    cursor: default;
+                    opacity: 0.55;
+                }
+
+                .support-owned-group {
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                }
+
+                .support-ghost-button.support-owned-button,
+                .support-ghost-button.support-owned-button:hover {
+                    border-color: #111111;
+                    background: #111111;
+                    color: #ffffff;
+                }
+
+                .support-ghost-button.support-owned-button:hover:not(:disabled) {
+                    background: #000000;
+                }
+
+                .support-tab .account-import-trigger.support-import-button {
+                    height: 32px;
+                    padding: 0 12px;
+                    border-radius: 8px;
+                    font-size: 12px;
+                    font-weight: 800;
+                    gap: 5px;
                 }
 
                 .support-ghost-button.active {
@@ -1533,15 +1615,56 @@ const SupportDeckTab = () => {
                         justify-content: space-between;
                     }
 
+                    /* Mobile rows: [4★ chip · import] / [main deck · finale · owned] /
+                       [theory · sort · reset · bulk]. The groups dissolve into the toolbar
+                       so their buttons can be reordered; break items end each row. */
+                    .support-toolbar {
+                        row-gap: 0;
+                    }
+
+                    .support-owned-group,
+                    .support-action-group {
+                        display: contents;
+                    }
+
+                    .support-toolbar-break {
+                        display: block;
+                        flex: 0 0 100%;
+                        height: 8px;
+                    }
+
                     .support-chip {
                         margin-right: 0;
                     }
 
-                    .support-action-group {
-                        width: 100%;
-                        justify-content: flex-end;
-                        margin-top: 4px;
+                    /* The chip shrinks and wraps so it keeps the import button beside it. */
+                    .support-toolbar .support-chip {
+                        order: 1;
+                        flex: 0 1 auto;
+                        min-width: 0;
+                        height: auto;
+                        min-height: 30px;
+                        margin-right: auto;
+                        padding: 4px 10px;
+                        line-height: 1.25;
+                        white-space: normal;
+                        word-break: keep-all;
                     }
+
+                    .support-tab .account-import-trigger.support-import-button {
+                        flex: none;
+                    }
+                    .support-import-button { order: 2; }
+                    .support-toolbar-break--1 { order: 3; }
+                    .support-main-open-button { order: 4; margin-left: auto; }
+                    .support-finale-button { order: 5; }
+                    .support-owned-button { order: 6; }
+                    .support-toolbar-break--2 { order: 7; }
+                    .support-theory-button { order: 8; margin-left: auto; }
+                    .support-sort-button { order: 9; }
+                    .support-reset-button { order: 10; }
+                    .support-bulk-wrap { order: 11; }
+
 
                     .support-grid {
                         grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1757,22 +1880,30 @@ const SupportDeckTab = () => {
                 >
                     {t('support.main_deck')}
                 </button>
+                <div className="support-owned-group">
+                    <button type="button" className="support-ghost-button support-owned-button" onClick={applyOwnedDeck} disabled={cardsLoading || Boolean(cardsError)}>
+                        {t('support.support_owned')}
+                    </button>
+                    <AccountImportButton kind="card" className="ebc-optimal-import support-import-button" />
+                </div>
+                <span className="support-toolbar-break support-toolbar-break--1" aria-hidden="true" />
+                <span className="support-toolbar-break support-toolbar-break--2" aria-hidden="true" />
                 <div className="support-action-group">
                     <button
                         type="button"
-                        className={`support-ghost-button ${finaleEnabled ? 'active' : ''}`}
+                        className={`support-ghost-button support-finale-button ${finaleEnabled ? 'active' : ''}`}
                         onClick={() => setFinaleEnabled(prev => !prev)}
                         aria-pressed={finaleEnabled}
                     >
                         {t('support.finale')}
                     </button>
-                    <button type="button" className="support-ghost-button" onClick={applyTheoryDeck}>
+                    <button type="button" className="support-ghost-button support-theory-button" onClick={applyTheoryDeck}>
                         {t('support.support_theory')}
                     </button>
-                    <button type="button" className="support-ghost-button" onClick={sortCurrentDeck}>
+                    <button type="button" className="support-ghost-button support-sort-button" onClick={sortCurrentDeck}>
                         {t('support.sort')}
                     </button>
-                    <button type="button" className="support-ghost-button" onClick={clearCurrentDeck}>
+                    <button type="button" className="support-ghost-button support-reset-button" onClick={clearCurrentDeck}>
                         {t('support.reset')}
                     </button>
                     <div className="support-bulk-wrap" ref={bulkRef}>

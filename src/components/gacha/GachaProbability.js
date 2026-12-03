@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Chart } from 'chart.js/auto';
+import { ArcElement, Chart, DoughnutController, Legend, Tooltip } from 'chart.js';
 import ChartDataLabels from 'chartjs-plugin-datalabels';
 import { InputTableWrapper, InputRow } from '../common/InputComponents';
 import { useTranslation } from '../../contexts/LanguageContext';
 import { useTheme } from '../../contexts/ThemeContext';
 
 // Register the plugin
-Chart.register(ChartDataLabels);
+Chart.register(DoughnutController, ArcElement, Legend, Tooltip, ChartDataLabels);
 
 // Helper functions
 function combination(n, k) {
@@ -73,6 +73,11 @@ const GachaProbability = ({ surveyData, setSurveyData }) => {
 
 
 
+    useEffect(() => () => {
+        chartInstance.current?.destroy();
+        chartInstance.current = null;
+    }, []);
+
     // Calculation and Chart Update Logic
     useEffect(() => {
         const probVal = parseFloat(pickupProb === '' ? '0.4' : pickupProb) / 100;
@@ -98,20 +103,14 @@ const GachaProbability = ({ surveyData, setSurveyData }) => {
                 com[n] = calculatePickupProbability(probVal, pickupCountVal, attemptCountVal, n) - sum;
             }
 
+            pro = Array.from({ length: pickupCountVal + 1 }, () => 0);
+            for (let drawn = 0; drawn <= Math.min(pickupCountVal, attemptCountVal); drawn++) {
+                const collected = Math.min(pickupCountVal, drawn + pityCountVal);
+                pro[collected] += com[drawn] * combination(pickupCountVal, drawn) * 100;
+            }
+
             for (let m = 0; m <= pickupCountVal; m++) {
-                let probability = com[m - pityCountVal] * combination(pickupCountVal, m - pityCountVal) * 100;
-
-                if (m === pickupCountVal) {
-                    probability = 0;
-                    for (let n = 0; n <= pityCountVal; n++) {
-                        probability += com[m - n] * combination(pickupCountVal, m - n) * 100;
-                    }
-                }
-
-                if (pityCountVal > m) probability = 0;
-                if (attemptCountVal < m) probability = 0;
-
-                pro[m] = probability;
+                const probability = pro[m];
 
                 if (probability < 0.01 && probability > 0) {
                     let proba2 = 1 / probability * 100;
@@ -160,7 +159,7 @@ const GachaProbability = ({ surveyData, setSurveyData }) => {
         }
 
         const total = pro.reduce((sum, value) => sum + value, 0);
-        const percentages = pro.map(value => ((value / total) * 100).toFixed(2));
+        const percent = value => total > 0 ? value / total * 100 : 0;
 
         let cumulative = total;
         const cumulativeData = pro.map(value => {
@@ -193,7 +192,7 @@ const GachaProbability = ({ surveyData, setSurveyData }) => {
         chartInstance.current = new Chart(ctx, {
             type: 'doughnut',
             data: {
-                labels: percentages.map((value, index) => `${index}${t('gacha.suffix_pickup')}\n${((cumulativeData[index] / total) * 100).toFixed(1)}%`),
+                labels: pro.map((value, index) => `${index}${t('gacha.suffix_pickup')}\n${percent(cumulativeData[index]).toFixed(1)}%`),
                 datasets: [{
                     data: pro,
                     backgroundColor: extendedBgColors.slice(0, pro.length),
@@ -211,7 +210,7 @@ const GachaProbability = ({ surveyData, setSurveyData }) => {
                     tooltip: {
                         callbacks: {
                             label: function (tooltipItem) {
-                                const value = percentages[tooltipItem.dataIndex];
+                                const value = percent(pro[tooltipItem.dataIndex]).toFixed(2);
                                 return `${value}%`;
                             }
                         }
@@ -227,7 +226,7 @@ const GachaProbability = ({ surveyData, setSurveyData }) => {
                             weight: 'bold',
                         },
                         display: function (context) {
-                            return context.dataset.data[context.dataIndex] / context.chart._metasets[0].total * 100 >= 1;
+                            return percent(context.dataset.data[context.dataIndex]) >= 1;
                         },
                         formatter: function (value, context) {
                             return `${context.chart.data.labels[context.dataIndex]}`;

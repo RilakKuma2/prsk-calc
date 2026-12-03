@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { useTranslation } from '../contexts/LanguageContext';
 import { useNavigate } from 'react-router-dom';
-import GachaProbability from './gacha/GachaProbability';
 import CrystalCalculator from './gacha/CrystalCalculator';
+
+const GachaProbability = lazy(() => import('./gacha/GachaProbability'));
 
 const GachaTab = ({ surveyData, setSurveyData, subPath }) => {
     const { t } = useTranslation();
@@ -39,7 +40,9 @@ const GachaTab = ({ surveyData, setSurveyData, subPath }) => {
 
             {/* Content */}
             {activeSubTab === 'probability' ? (
-                <GachaProbability surveyData={surveyData} setSurveyData={setSurveyData} />
+                <Suspense fallback={<span role="status">{t('recognition.loading')}</span>}>
+                    <GachaProbability surveyData={surveyData} setSurveyData={setSurveyData} />
+                </Suspense>
             ) : (
                 <CrystalCalculator surveyData={surveyData} setSurveyData={setSurveyData} />
             )}

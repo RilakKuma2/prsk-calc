@@ -2,6 +2,7 @@
 import { ESSENTIAL_MUSIC_METAS } from '../data/essentialMusicMetas';
 import { SONG_OPTIONS as localSongOptions } from './songs';
 import { API_BASE_URL, ASSET_BASE_URL, joinUrl } from '../config/env';
+import { areUnreleasedSongsVisible, songReleaseAt } from './songAvailability';
 
 let cachedMusicMetas = null;
 let musicMetasPromise = null;
@@ -9,6 +10,7 @@ let musicMetasIdlePreloadScheduled = false;
 let cachedMiniMusicMetas = null;
 let miniMusicMetasPromise = null;
 let cachedSongOptions = null;
+let songOptionsPromise = null;
 let musicMetaLookupSource = null;
 let cachedMusicMetaLookup = null;
 let filteredSongOptionsSource = null;
@@ -24,21 +26,26 @@ const MUSIC_METAS_TIMEOUT_MS = 6000;
 const LOCAL_MUSIC_METAS_TIMEOUT_MS = 10000;
 const MINI_MUSIC_METAS_TIMEOUT_MS = 3000;
 const SONG_OPTIONS_TIMEOUT_MS = 2500;
-const SONG_FILTER_DATE = new Date('2026-04-22T23:59:59+09:00');
-const EXCLUDED_SONG_IDS = new Set([707, 708, 709]);
 const makeMusicMetaKey = (songId, difficulty) => `${Number(songId)}:${difficulty}`;
+let filteredSongOptionsValidUntil = 0;
 
+// 출시 전 곡은 점수 계산·곡 선택에서 숨긴다(관리자 제외). 출시일이 없는 곡(로컬 fallback)은 그대로 둔다.
 function applyDateFilter(songs) {
-    if (!songs) return songs;
-    const now = new Date();
-    if (now >= SONG_FILTER_DATE) {
-        return songs;
-    }
-    if (filteredSongOptionsSource === songs && cachedFilteredSongOptions) {
+    if (!songs || areUnreleasedSongsVisible()) return songs;
+    const now = Date.now();
+    if (filteredSongOptionsSource === songs && cachedFilteredSongOptions && now < filteredSongOptionsValidUntil) {
         return cachedFilteredSongOptions;
     }
+    let nextReleaseAt = Infinity;
+    const released = songs.filter(song => {
+        const releaseAt = songReleaseAt(song);
+        if (!Number.isFinite(releaseAt) || releaseAt <= now) return true;
+        nextReleaseAt = Math.min(nextReleaseAt, releaseAt);
+        return false;
+    });
     filteredSongOptionsSource = songs;
-    cachedFilteredSongOptions = songs.filter(song => !EXCLUDED_SONG_IDS.has(Number(song.id)));
+    filteredSongOptionsValidUntil = nextReleaseAt;
+    cachedFilteredSongOptions = released.length === songs.length ? songs : released;
     return cachedFilteredSongOptions;
 }
 
@@ -47,6 +54,38 @@ export function normalizeSearchText(str) {
     return String(str).normalize('NFC').toLowerCase()
         .replace(/\s+/g, '')
         .replace(/[\u3041-\u3096]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0x60));
+}
+
+const musicTagUnits = new Map([
+    ['light_music_club', 'L/n'],
+    ['idol', 'MMJ'],
+    ['street', 'VBS'],
+    ['theme_park', 'WxS'],
+    ['school_refusal', 'N25'],
+    ['vocaloid', 'VS'],
+    ['other', 'Oth'],
+]);
+let songUnitsPromise;
+
+export function getSongUnitsById() {
+    if (!songUnitsPromise) {
+        const url = joinUrl(ASSET_BASE_URL || 'https://asset.rilaksekai.com', 'suite/musicTags.json');
+        songUnitsPromise = fetchJsonWithTimeout(url, SONG_OPTIONS_TIMEOUT_MS).then(tags => {
+            const unitsById = new Map();
+            for (const { musicId, musicTag } of tags) {
+                const unit = musicTagUnits.get(musicTag);
+                if (!unit) continue;
+                if (!unitsById.has(musicId)) unitsById.set(musicId, []);
+                unitsById.get(musicId).push(unit);
+            }
+            return unitsById;
+        }).catch(error => {
+            console.warn('Failed to load song unit tags:', error.message);
+            songUnitsPromise = null;
+            return null;
+        });
+    }
+    return songUnitsPromise;
 }
 
 export function buildMusicMetaLookup(musicMetas) {
@@ -136,6 +175,7 @@ function normalizeSong(apiSong) {
         unit: apiSong.unit_code || apiSong.unit,
         levels: apiSong.levels || {},
         release_date: apiSong.release_date,
+        classification: apiSong.classification,
     };
 }
 
@@ -146,7 +186,7 @@ export async function fetchJsonWithTimeout(url, timeoutMs = 15000) {
     try {
         const response = await fetch(url, { signal: controller.signal });
         if (!response.ok) throw new Error(`Fetch failed: ${response.status}`);
-        return response.json();
+        return await response.json();
     } finally {
         clearTimeout(timeoutId);
     }
@@ -178,11 +218,10 @@ export async function getMusicMetas() {
                 return cachedMusicMetas;
             } catch (localError) {
                 console.warn('Failed to fetch public music_metas fallback, using essential data:', localError.message);
-                cachedMusicMetas = ESSENTIAL_MUSIC_METAS;
-                return cachedMusicMetas;
+                return ESSENTIAL_MUSIC_METAS;
             }
         }
-    })();
+    })().finally(() => { musicMetasPromise = null; });
 
     return musicMetasPromise;
 }
@@ -204,9 +243,8 @@ export async function getMiniMusicMetas() {
         return cachedMiniMusicMetas;
     }).catch(error => {
         console.warn('Failed to fetch mini music_metas, using essential data:', error.message);
-        cachedMiniMusicMetas = ESSENTIAL_MUSIC_METAS;
-        return cachedMiniMusicMetas;
-    });
+        return ESSENTIAL_MUSIC_METAS;
+    }).finally(() => { miniMusicMetasPromise = null; });
 
     return miniMusicMetasPromise;
 }
@@ -214,7 +252,6 @@ export async function getMiniMusicMetas() {
 export function preloadMusicMetas() {
     return getMusicMetas().catch(error => {
         console.warn('Failed to preload music_metas:', error.message);
-        musicMetasPromise = null;
         return ESSENTIAL_MUSIC_METAS;
     });
 }
@@ -246,20 +283,24 @@ export function preloadMiniMusicMetas() {
 export async function getSongOptions() {
     if (cachedSongOptions) return applyDateFilter(cachedSongOptions);
 
-    try {
-        const apiData = await fetchJsonWithTimeout(
-            joinUrl(API_BASE_URL, 'api/songs'),
-            SONG_OPTIONS_TIMEOUT_MS,
-        );
-        // API 응답을 로컬 형식으로 변환
-        cachedSongOptions = apiData.map(normalizeSong);
-        console.log('Loaded songs from external API');
-        return applyDateFilter(cachedSongOptions);
-    } catch (error) {
-        console.warn('Failed to fetch songs from API, using local fallback:', error.message);
-        cachedSongOptions = localSongOptions;
-        return applyDateFilter(cachedSongOptions);
+    if (!songOptionsPromise) {
+        songOptionsPromise = (async () => {
+            try {
+                const apiData = await fetchJsonWithTimeout(
+                    joinUrl(API_BASE_URL, 'api/songs'),
+                    SONG_OPTIONS_TIMEOUT_MS,
+                );
+                // API 응답을 로컬 형식으로 변환
+                cachedSongOptions = apiData.map(normalizeSong);
+                console.log('Loaded songs from external API');
+                return cachedSongOptions;
+            } catch (error) {
+                console.warn('Failed to fetch songs from API, using local fallback:', error.message);
+                return localSongOptions;
+            }
+        })().finally(() => { songOptionsPromise = null; });
     }
+    return applyDateFilter(await songOptionsPromise);
 }
 
 /**

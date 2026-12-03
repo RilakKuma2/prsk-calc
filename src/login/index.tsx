@@ -528,7 +528,7 @@ export function createAuthClient(
       },
     });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body?.message || text.genericRequestError);
+    if (!response.ok) throw Object.assign(new Error(body?.message || text.genericRequestError), { status: response.status });
     return body as T;
   };
 
@@ -599,9 +599,26 @@ function createStorageClient(
     }
     return writeJsonStorage(backupKey(userId), backup);
   };
+  const ownerKey = (namespace: string) => `${cacheKey}:owner:${namespace}`;
+  const owners = new Map<string, string>();
+  const ownerOf = (namespace: string) => {
+    const hostKey = adapters.get(namespace)?.ownerKey;
+    return (hostKey && readStorageItem(hostKey))
+      || readStorageItem(ownerKey(namespace), owners.get(namespace) || null);
+  };
+  const markOwner = (namespace: string, userId: string) => {
+    const key = adapters.get(namespace)?.ownerKey || ownerKey(namespace);
+    const previous = readStorageItem(key);
+    if (previous !== userId && !writeStorageItem(key, userId)) {
+      throw new Error(text.storageSyncError);
+    }
+    owners.set(namespace, userId);
+  };
+  const draftKey = (namespace: string, userId: string) => `${cacheKey}:pending:${userId}:${namespace}`;
   const needsLinkedAccountRestore = (namespace: string, userId: string) => {
     const restore = readRestore(userId);
-    return Boolean(restore && !restore.restored.includes(namespace));
+    const owner = ownerOf(namespace);
+    return Boolean((restore && !restore.restored.includes(namespace)) || (owner && owner !== userId));
   };
 
   const requestToken = async (userId: string, forceRefresh = false) => {
@@ -627,7 +644,7 @@ function createStorageClient(
           || typeof token.expiresIn !== 'number'
           || token.userId !== userId
         ) {
-          throw new Error(text.invalidStorageTokenError);
+          throw Object.assign(new Error(text.invalidStorageTokenError), { status: 401 });
         }
         cachedToken = {
           accessToken: token.accessToken,
@@ -700,23 +717,36 @@ function createStorageClient(
       adapters.forEach((adapter, namespace) => backupLocal(namespace, userId, adapter));
     },
     needsLinkedAccountRestore,
+    markOwner,
+    ownerOf,
     readLinkedAccountBackup: readBackup,
-    restoreLinkedAccountState: <T,>(namespace: string, userId: string, adapter: LocalStateAdapter<T>, remote: T | undefined): T => {
+    restoreLinkedAccountState: <T,>(namespace: string, userId: string, adapter: LocalStateAdapter<T>, remote: T | undefined, pending?: { owner: string; data: T }): T => {
       // Never discard unsynced local data if this browser cannot keep its backup.
-      if (!backupLocal(namespace, userId, adapter)) throw new Error(text.storageSyncError);
-      let next = remote;
+      const restore = readRestore(userId);
+      const linking = restore && !restore.restored.includes(namespace);
+      const owner = ownerOf(namespace);
+      const dirty = adapter.dirtyKey || `${adapter.keys[0] || namespace}:account-dirty`;
+      if (linking && !backupLocal(namespace, userId, adapter)) throw new Error(text.storageSyncError);
+      if (!linking && owner && owner !== userId && (readStorageItem(dirty) === '1' || pending?.owner === owner)) {
+        const data = pending?.owner === owner ? pending.data : adapter.read();
+        if (!writeJsonStorage(draftKey(namespace, owner), { data })) throw new Error(text.storageSyncError);
+      }
+      const draft = !linking && readJsonStorage(draftKey(namespace, userId), null);
+      let next = draft ? draft.data as T : remote;
       if (next === undefined) {
         const storedKeys = Object.keys(readStorageEntries());
         for (const pattern of adapter.keys) {
           const keys = pattern.endsWith('*')
             ? storedKeys.filter((key) => key.startsWith(pattern.slice(0, -1))) : [pattern];
-          keys.forEach(removeStorageItem);
+          for (const key of keys) if (!removeStorageItem(key)) throw new Error(text.storageSyncError);
         }
         next = adapter.read();
       }
-      adapter.write(next);
-      removeStorageItem(adapter.dirtyKey || `${adapter.keys[0] || namespace}:account-dirty`);
-      const restore = readRestore(userId);
+      if (adapter.write(next) === false) throw new Error(text.storageSyncError);
+      if (draft) writeStorageItem(dirty, '1');
+      else removeStorageItem(dirty);
+      markOwner(namespace, userId);
+      if (draft) removeStorageItem(draftKey(namespace, userId));
       if (restore) {
         restore.restored = Array.from(new Set([...restore.restored, namespace]));
         restoreMemory.set(userId, restore);
@@ -729,6 +759,9 @@ function createStorageClient(
         `/v1/states/${encodeURIComponent(namespace)}`,
         userId,
       );
+      if (!result || (result.state !== null && (!Number.isSafeInteger(result.state?.revision) || result.state.revision < 1))) {
+        throw Object.assign(new Error(text.storageSyncError), { status: 502 });
+      }
       return result.state;
     },
     putState: async <T,>(
@@ -837,16 +870,20 @@ export function LoginProvider({
   const setUser = useCallback((nextUser: AuthUser | null) => {
     setUserState((previous) => (isSameAuthUser(previous, nextUser) ? previous : nextUser));
   }, []);
-  const [loading, setLoading] = useState(Boolean(initialCacheRef.current));
+  const [loading, setLoading] = useState(true);
+  const authGeneration = useRef(0);
 
   const commitUser = useCallback((nextUser: AuthUser | null) => {
+    authGeneration.current++;
     setUser(nextUser);
     cache.write(nextUser);
   }, [cache]);
 
   const refreshSession = useCallback(async () => {
     try {
+      const generation = authGeneration.current;
       const result = await authClient.getSession();
+      if (generation !== authGeneration.current) return;
       if (result.user) commitUser(result.user);
       else {
         cache.clear();
@@ -861,12 +898,14 @@ export function LoginProvider({
   }, [authClient, cache, commitUser]);
 
   useEffect(() => {
-    if (initialCacheRef.current) void refreshSession();
+    void refreshSession();
+    return () => { authGeneration.current++; };
   }, [refreshSession]);
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
       if (event.key !== cache.key) return;
+      authGeneration.current++;
       setUser(cache.read()?.user || null);
       setLoading(false);
     };
@@ -951,16 +990,15 @@ export function LoginProvider({
   }, [authClient, storageClient, user]);
   const deleteAccount = useCallback(async (password: string) => {
     await authClient.deleteAccount(password);
+    authGeneration.current++;
     cache.clear();
     setUser(null);
   }, [authClient, cache]);
   const logout = useCallback(async () => {
-    try {
-      await authClient.logout();
-    } finally {
-      cache.clear();
-      setUser(null);
-    }
+    await authClient.logout();
+    authGeneration.current++;
+    cache.clear();
+    setUser(null);
   }, [authClient, cache]);
 
   const value = useMemo<AuthContextValue>(() => ({
@@ -1027,6 +1065,7 @@ export function useUserStateApi() {
     isUserStateSyncConfigured: () => storageClient.configured,
     getUserState: storageClient.getState,
     putUserState: storageClient.putState,
+    registerLocalAdapter: storageClient.registerLocalAdapter,
     needsLinkedAccountRestore: storageClient.needsLinkedAccountRestore,
     restoreLinkedAccountState: storageClient.restoreLinkedAccountState,
   }), [storageClient]);
@@ -1035,8 +1074,9 @@ export function useUserStateApi() {
 export type LocalStateAdapter<T> = {
   keys: string[];
   dirtyKey?: string;
+  ownerKey?: string;
   read: () => T;
-  write: (value: T) => void;
+  write: (value: T) => void | boolean;
 };
 
 export type AccountStateConflictChoice = 'merge' | 'remote' | 'local';
@@ -1073,7 +1113,7 @@ export function createJsonLocalStorageAdapter<T>({
     },
     write: (value) => {
       if (typeof window !== 'undefined') {
-        writeJsonStorage(key, normalize(value));
+        return writeJsonStorage(key, normalize(value));
       }
     },
   };
@@ -1107,7 +1147,7 @@ const identity = <T,>(value: T) => value;
 // snapshot), so repeating the same request cannot succeed.
 const isRetryableSyncError = (error: unknown) => {
   const status = (error as { status?: unknown } | null)?.status;
-  return status !== 400 && status !== 413;
+  return status === undefined || status === 408 || status === 429 || (typeof status === 'number' && status >= 500);
 };
 
 const getLoginInstanceId = () => {
@@ -1121,17 +1161,26 @@ const getLoginInstanceId = () => {
 };
 
 export function useAccountState<T>(options: UseAccountStateOptions<T>) {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const storageClient = useContext(StorageContext);
   if (!storageClient) throw new Error('useAccountState must be used within LoginProvider');
   const optionsRef = useRef(options);
   optionsRef.current = options;
-  const activeUserIdRef = useRef(user?.id);
-  activeUserIdRef.current = user?.id;
   useEffect(() => storageClient.registerLocalAdapter(options.namespace, options.storage), [storageClient, options.namespace, options.storage]);
   const normalizeInitial = options.normalize || identity<T>;
   const [value, setValueState] = useState<T>(() => normalizeInitial(options.storage.read()));
   const valueRef = useRef(value);
+  const scope = JSON.stringify([user?.id, options.namespace]);
+  const activeScope = useRef(scope);
+  activeScope.current = scope;
+  const serverRevision = useRef<{ scope: string; revision: number } | null>(null);
+  const memoryOnly = useRef(false);
+  const memoryOwner = useRef<string | undefined>(undefined);
+  const writingLocal = useRef(false);
+  const awaitingChoice = useRef(false);
+  const blockedSave = useRef(false);
+  const retryCount = useRef(0);
+  const retryKind = useRef<'load' | 'save' | null>(null);
   const changeVersionRef = useRef(0);
   const externalSaveVersionRef = useRef(0);
   const uploadChainRef = useRef<Promise<void>>(Promise.resolve());
@@ -1153,15 +1202,59 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
   const dirtyKey = options.storage.dirtyKey
     || `${options.storage.keys[0] || options.namespace}:account-dirty`;
 
+  const retry = useCallback(() => {
+    window.clearTimeout(conflictRetryTimerRef.current);
+    const kind = retryKind.current;
+    retryKind.current = null;
+    if (kind === 'load') setRetryEpoch(epoch => epoch + 1);
+    if (kind === 'save') setSyncEpoch(epoch => epoch + 1);
+  }, []);
+
+  const scheduleRetry = useCallback((error: unknown, kind: 'load' | 'save') => {
+    if (activeScope.current !== scope) return;
+    setStatus('error');
+    window.clearTimeout(conflictRetryTimerRef.current);
+    retryKind.current = null;
+    if (!isRetryableSyncError(error)) return;
+    retryKind.current = kind;
+    const delay = Math.min(120_000, (optionsRef.current.retryDelayMs ?? 10_000) * 2 ** Math.min(8, retryCount.current++));
+    conflictRetryTimerRef.current = window.setTimeout(retry, delay);
+  }, [retry, scope]);
+
+  useEffect(() => {
+    const wake = () => { if (retryKind.current && document.visibilityState !== 'hidden') retry(); };
+    window.addEventListener('online', wake);
+    window.addEventListener('focus', wake);
+    return () => {
+      window.removeEventListener('online', wake);
+      window.removeEventListener('focus', wake);
+      window.clearTimeout(conflictRetryTimerRef.current);
+      retryKind.current = null;
+      retryCount.current = 0;
+    };
+  }, [retry, scope, options.enabled]);
+
+  const persistLocal = useCallback((next: T) => {
+    const adapter = optionsRef.current.storage;
+    const result = adapter.write(next);
+    return result === undefined ? serialize(adapter.read()) === serialize(next) : result;
+  }, [serialize]);
+
   const writeLocal = useCallback((next: T, markDirty: boolean) => {
     const normalized = normalize(next);
     valueRef.current = normalized;
+    if (markDirty) blockedSave.current = false;
     try {
-      optionsRef.current.storage.write(normalized);
+      writingLocal.current = true;
+      memoryOnly.current = !persistLocal(normalized);
     } catch (error) {
+      memoryOnly.current = true;
       // Storage can be blocked by privacy settings or fail when its quota is full.
       // Keep the in-memory state usable even when persistence is unavailable.
       console.warn(`${optionsRef.current.logLabel || optionsRef.current.namespace} 로컬 저장 실패:`, error);
+    } finally {
+      writingLocal.current = false;
+      memoryOwner.current = memoryOnly.current ? user?.id || storageClient.ownerOf(optionsRef.current.namespace) || undefined : undefined;
     }
     if (markDirty && typeof window !== 'undefined') {
       writeStorageItem(dirtyKey, '1');
@@ -1169,42 +1262,50 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
     }
     setValueState(normalized);
     return normalized;
-  }, [dirtyKey, normalize]);
+  }, [dirtyKey, normalize, persistLocal, storageClient, user?.id]);
 
   const setValue = useCallback((action: SetStateAction<T>) => {
     const next = typeof action === 'function'
       ? (action as (previous: T) => T)(valueRef.current)
       : action;
-    writeLocal(next, true);
+    const normalized = writeLocal(next, true);
+    setConflict(previous => previous ? { ...previous, local: normalized } : previous);
   }, [writeLocal]);
 
   const finishBootstrap = useCallback((syncedValue: T) => {
+    window.clearTimeout(conflictRetryTimerRef.current);
+    retryKind.current = null;
+    retryCount.current = 0;
+    if (user) storageClient.markOwner(optionsRef.current.namespace, user.id);
     lastSyncedRef.current = serialize(syncedValue);
     syncReadyRef.current = true;
     setStatus('ready');
     setSyncEpoch((epoch) => epoch + 1);
-  }, [serialize]);
+  }, [serialize, storageClient, user]);
 
   // A separate importer has already persisted the reviewed fields. Adopt its
   // local snapshot. An optional saved baseline keeps unrelated pending edits dirty.
-  const acceptExternalSave = useCallback((next: T, savedValue: T = next) => {
+  const acceptExternalSave = useCallback((next: T, savedValue: T = next, revision?: number) => {
     if (saveTimerRef.current !== undefined) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = undefined;
     changeVersionRef.current += 1;
     externalSaveVersionRef.current += 1;
+    awaitingChoice.current = false;
+    memoryOnly.current = false;
+    if (typeof revision === 'number') serverRevision.current = { scope, revision };
     const normalized = normalize(next);
     valueRef.current = normalized;
     setValueState(normalized);
     setConflict(null);
     finishBootstrap(savedValue);
     if (!user) setStatus('local-only');
-  }, [finishBootstrap, normalize, user]);
+  }, [finishBootstrap, normalize, user, scope]);
 
   const upload = useCallback(async (next: T) => {
     if (!user) return;
     const normalized = normalize(next);
     const serialized = serialize(normalized);
-    const pendingKey = `${user.id}:${serialized}`;
+    const pendingKey = `${scope}:${serialized}`;
     const pendingUpload = pendingUploadsRef.current.get(pendingKey);
     if (pendingUpload) {
       await pendingUpload;
@@ -1212,22 +1313,63 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
     }
     const savingVersion = changeVersionRef.current;
     const externalVersion = externalSaveVersionRef.current;
-    setStatus('saving');
-
+    const current = optionsRef.current;
+    const isCurrent = () => activeScope.current === scope && current.namespace === optionsRef.current.namespace
+      && externalSaveVersionRef.current === externalVersion && !awaitingChoice.current && !blockedSave.current
+      && optionsRef.current.enabled !== false && !storageClient.needsLinkedAccountRestore(current.namespace, user.id);
     const operation = uploadChainRef.current.catch(() => undefined).then(async () => {
-      if (activeUserIdRef.current !== user.id || externalSaveVersionRef.current !== externalVersion) return;
-      const payload = {
-        __wrapped: true,
-        instanceId: getLoginInstanceId(),
-        updatedAt: new Date().toISOString(),
-        payload: normalized,
-      };
-
-      await storageClient.putState(optionsRef.current.namespace, payload as unknown as T, user.id);
-      if (activeUserIdRef.current !== user.id || externalSaveVersionRef.current !== externalVersion) return;
-      lastSyncedRef.current = serialized;
-      if (savingVersion === changeVersionRef.current) removeStorageItem(dirtyKey);
-      finishBootstrap(normalized);
+      if (!isCurrent()) return;
+      setStatus('saving');
+      let version = changeVersionRef.current;
+      let candidate = version === savingVersion ? normalized : valueRef.current;
+      let revision = serverRevision.current?.scope === scope ? serverRevision.current.revision : 0;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const payload = { __wrapped: true, instanceId: getLoginInstanceId(), updatedAt: new Date().toISOString(), payload: candidate };
+        try {
+          const saved = await storageClient.putState(current.namespace, payload, user.id, { expectedRevision: revision });
+          if (!isCurrent()) return;
+          serverRevision.current = { scope, revision: saved.revision };
+          if (version === changeVersionRef.current) removeStorageItem(dirtyKey);
+          finishBootstrap(candidate);
+          return;
+        } catch (error) {
+          if (!isCurrent()) return;
+          const failure = error as { status?: number; state?: RemoteUserState<any> | null };
+          if (failure.status !== 409) throw error;
+          const row = failure.state;
+          revision = row?.revision ?? 0;
+          serverRevision.current = { scope, revision };
+          candidate = valueRef.current;
+          version = changeVersionRef.current;
+          if (!row) continue;
+          const raw = row.data?.__wrapped ? row.data.payload : row.data;
+          if (current.validate && !current.validate(raw)) throw Object.assign(new Error('Invalid remote state'), { status: 422 });
+          const remote = normalize(raw);
+          if (serialize(candidate) === serialize(remote)) {
+            removeStorageItem(dirtyKey);
+            finishBootstrap(remote);
+            return;
+          }
+          if (current.isConflict ? current.isConflict(candidate, remote, true) : !current.mergeBeforeSync) {
+            awaitingChoice.current = true;
+            syncReadyRef.current = false;
+            setConflict({ local: candidate, remote });
+            setStatus('conflict');
+            return;
+          }
+          candidate = writeLocal(current.merge(candidate, remote, { remoteUpdatedAt: row.updatedAt }), true);
+          version = changeVersionRef.current;
+          if (serialize(candidate) === serialize(remote)) {
+            removeStorageItem(dirtyKey);
+            finishBootstrap(remote);
+            return;
+          }
+        }
+      }
+      blockedSave.current = true;
+      syncReadyRef.current = false;
+      window.clearTimeout(saveTimerRef.current);
+      throw Object.assign(new Error('다른 곳에서 데이터가 계속 변경되고 있습니다.'), { status: 409 });
     });
 
     uploadChainRef.current = operation;
@@ -1239,15 +1381,16 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
         pendingUploadsRef.current.delete(pendingKey);
       }
     }
-  }, [dirtyKey, finishBootstrap, normalize, serialize, storageClient, user]);
+  }, [dirtyKey, finishBootstrap, normalize, scope, serialize, storageClient, user, writeLocal]);
 
   useEffect(() => {
     let cancelled = false;
-    let retryTimer: number | undefined;
+    blockedSave.current = false;
+    awaitingChoice.current = false;
     syncReadyRef.current = false;
     setConflict(null);
     const current = optionsRef.current;
-    if (current.enabled === false || !user || !storageClient.configured) {
+    if (current.enabled === false || loading || !user || user.mustChangePassword || !storageClient.configured) {
       setStatus('local-only');
       return undefined;
     }
@@ -1256,21 +1399,35 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
       lastRemoteAttemptAtRef.current = Date.now();
       const externalVersion = externalSaveVersionRef.current;
       try {
+        await uploadChainRef.current.catch(() => undefined);
+        if (cancelled || awaitingChoice.current || blockedSave.current) return;
         const remoteState = await storageClient.getState<unknown>(current.namespace, user.id);
         if (cancelled || externalSaveVersionRef.current !== externalVersion) return;
+        const previous = serverRevision.current;
+        const advanced = previous?.scope === scope && previous.revision !== (remoteState?.revision ?? 0);
+        serverRevision.current = { scope, revision: remoteState?.revision ?? 0 };
         if (storageClient.needsLinkedAccountRestore(current.namespace, user.id)) {
           const data: any = remoteState?.data;
           const payload = data?.__wrapped ? data.payload : data;
           if (remoteState && current.validate && !current.validate(payload)) {
-            throw new Error(`${current.logLabel || current.namespace} 데이터 형식이 올바르지 않습니다.`);
+            throw Object.assign(new Error(`${current.logLabel || current.namespace} 데이터 형식이 올바르지 않습니다.`), { status: 422 });
           }
-          const restored = storageClient.restoreLinkedAccountState(current.namespace, user.id, current.storage, remoteState ? payload as T : undefined);
-          const remote = writeLocal(restored, false);
-          finishBootstrap(remote);
-          current.onExternalStateApplied?.('remote');
-          return;
+          const pending = memoryOnly.current && memoryOwner.current && serialize(valueRef.current) !== lastSyncedRef.current
+            ? { owner: memoryOwner.current, data: valueRef.current } : undefined;
+          const restored = storageClient.restoreLinkedAccountState(current.namespace, user.id,
+            { ...current.storage, write: persistLocal }, remoteState ? normalize(payload as T) : undefined, pending);
+          const remote = normalize(restored);
+          memoryOnly.current = false;
+          valueRef.current = remote;
+          setValueState(remote);
+          if (readStorageItem(dirtyKey) !== '1') {
+            finishBootstrap(remote);
+            current.onExternalStateApplied?.('remote');
+            return;
+          }
         }
-        const storedLocal = normalize(current.storage.read());
+        storageClient.markOwner(current.namespace, user.id);
+        const storedLocal = memoryOnly.current ? valueRef.current : normalize(current.storage.read());
         const local = serialize(storedLocal) === serialize(valueRef.current)
           ? storedLocal
           : writeLocal(storedLocal, true);
@@ -1287,14 +1444,21 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
         }
 
         if (current.validate && !current.validate(remotePayload)) {
-          throw new Error(`${current.logLabel || current.namespace} 데이터 형식이 올바르지 않습니다.`);
+          throw Object.assign(new Error(`${current.logLabel || current.namespace} 데이터 형식이 올바르지 않습니다.`), { status: 422 });
         }
         const remote = normalize(remotePayload as T);
         const localSerialized = serialize(local);
         const remoteSerialized = serialize(remote);
-        const dirty = readStorageItem(dirtyKey) === '1';
+        const dirty = readStorageItem(dirtyKey) === '1' || (memoryOnly.current && localSerialized !== lastSyncedRef.current);
 
-        if (current.mergeBeforeSync) {
+        if (advanced && dirty && localSerialized !== remoteSerialized
+          && (current.isConflict ? current.isConflict(local, remote, true) : !current.mergeBeforeSync)) {
+          awaitingChoice.current = true;
+          setConflict({ local, remote });
+          setStatus('conflict');
+          return;
+        }
+        if (current.mergeBeforeSync || (advanced && dirty)) {
           const merged = normalize(current.merge(local, remote, { remoteUpdatedAt: remoteState.updatedAt }));
           const mergedSerialized = serialize(merged);
           if (mergedSerialized === remoteSerialized) {
@@ -1333,6 +1497,7 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
               current.onExternalStateApplied?.('remote');
             } else {
               if (current.isConflict ? current.isConflict(local, remote, dirty) : (current.hasLocalOnly(local, remote, dirty) || dirty)) {
+                awaitingChoice.current = true;
                 setConflict({ local, remote });
                 setStatus('conflict');
               } else if (dirty || current.hasLocalOnly(local, remote, dirty)) {
@@ -1352,19 +1517,13 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
       } catch (error) {
         if (cancelled || externalSaveVersionRef.current !== externalVersion) return;
         console.warn(`${current.logLabel || current.namespace} 계정 동기화 실패:`, error);
-        setStatus('error');
-        if (!isRetryableSyncError(error)) return;
-        retryTimer = window.setTimeout(
-          () => setRetryEpoch((epoch) => epoch + 1),
-          current.retryDelayMs ?? 10_000,
-        );
+        scheduleRetry(error, 'load');
       }
     };
     void bootstrap();
     return () => {
       cancelled = true;
       syncReadyRef.current = false;
-      if (retryTimer) window.clearTimeout(retryTimer);
     };
   }, [
     dirtyKey,
@@ -1372,6 +1531,10 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
     normalize,
     options.enabled,
     options.namespace,
+    loading,
+    persistLocal,
+    scope,
+    scheduleRetry,
     retryEpoch,
     serialize,
     storageClient,
@@ -1392,13 +1555,14 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
     if (serialized === lastSyncedRef.current) return undefined;
     const timer = window.setTimeout(() => {
       if (saveTimerRef.current === timer) saveTimerRef.current = undefined;
+      if (!syncReadyRef.current || blockedSave.current) return;
       const latest = valueRef.current;
       if (serialize(latest) === lastSyncedRef.current) return;
       // Serialize PUTs so older snapshots cannot finish after newer ones.
       void upload(latest)
         .catch((error) => {
           console.warn(`${current.logLabel || current.namespace} 계정 저장 실패:`, error);
-          setStatus('error');
+          scheduleRetry(error, 'save');
         });
     }, current.saveDelayMs ?? 3_000);
     saveTimerRef.current = timer;
@@ -1414,6 +1578,7 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
     serialize,
     storageClient,
     syncEpoch,
+    scheduleRetry,
     upload,
     user,
     value,
@@ -1442,7 +1607,7 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
       if (serialize(latest) === lastSyncedRef.current) return;
       void upload(latest).catch((error) => {
         console.warn(`${current.logLabel || current.namespace} 계정 저장 실패:`, error);
-        setStatus('error');
+        scheduleRetry(error, 'save');
       });
     };
 
@@ -1452,6 +1617,7 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
     dirtyKey,
     options.enabled,
     options.flushOnHide,
+    scheduleRetry,
     serialize,
     storageClient,
     upload,
@@ -1469,7 +1635,7 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
 
     let refreshTimer: number | undefined;
     const scheduleRefresh = () => {
-      if (document.visibilityState === 'hidden') return;
+      if (document.visibilityState === 'hidden' || awaitingChoice.current || retryKind.current === 'save') return;
       if (
         Date.now() - lastRemoteAttemptAtRef.current
         < (current.refreshMinIntervalMs ?? 1_000)
@@ -1509,27 +1675,44 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
-      if (!event.key || !optionsRef.current.storage.keys.includes(event.key)) return;
-      writeLocal(optionsRef.current.storage.read(), true);
+      if (writingLocal.current || memoryOnly.current || !event.key || !optionsRef.current.storage.keys.includes(event.key)) return;
+      if (user && storageClient.needsLinkedAccountRestore(optionsRef.current.namespace, user.id)) return;
+      const next = optionsRef.current.storage.read();
+      if (serialize(next) === serialize(valueRef.current)) return;
+      writeLocal(next, true);
+      setConflict(current => current ? { ...current, local: next } : current);
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, [writeLocal]);
+  }, [writeLocal, user, storageClient, serialize]);
 
   useEffect(() => {
     const pollMs = optionsRef.current.localPollMs;
-    if (!pollMs || pollMs < 250) return undefined;
-    const timer = window.setInterval(() => {
+    if (options.enabled === false) return;
+    const check = () => {
+      if (document.visibilityState === 'hidden' || writingLocal.current || memoryOnly.current) return;
+      if (user && storageClient.needsLinkedAccountRestore(optionsRef.current.namespace, user.id)) return;
       const next = normalize(optionsRef.current.storage.read());
       if (serialize(next) === serialize(valueRef.current)) return;
       writeLocal(next, true);
-      setConflict((current) => current ? { ...current, local: next } : current);
-    }, pollMs);
-    return () => window.clearInterval(timer);
-  }, [normalize, options.localPollMs, serialize, writeLocal]);
+      setConflict(current => current ? { ...current, local: next } : current);
+    };
+    let timer: number | undefined;
+    const visibility = () => {
+      window.clearInterval(timer);
+      if (document.visibilityState === 'hidden') return;
+      check();
+      if (pollMs && pollMs >= 250) timer = window.setInterval(check, pollMs);
+    };
+    if (pollMs && pollMs >= 250 && document.visibilityState !== 'hidden') timer = window.setInterval(check, pollMs);
+    document.addEventListener('visibilitychange', visibility);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', visibility); };
+  }, [normalize, options.enabled, options.localPollMs, serialize, storageClient, user, writeLocal]);
 
   const resolveConflict = useCallback(async (choice: AccountStateConflictChoice) => {
     if (!conflict || !user || status === 'saving') return;
+    awaitingChoice.current = false;
+    setConflict(null);
     try {
       if (choice === 'remote') {
         writeLocal(conflict.remote, false);
@@ -1546,26 +1729,23 @@ export function useAccountState<T>(options: UseAccountStateOptions<T>) {
         await upload(next);
         if (choice === 'merge') optionsRef.current.onExternalStateApplied?.('merge');
       }
-      setConflict(null);
     } catch (error) {
       console.warn(`${optionsRef.current.logLabel || optionsRef.current.namespace} 충돌 처리 실패:`, error);
       // The chosen data is already applied locally. Leaving the dialog open would
       // only repeat the same failing save on every click.
-      setConflict(null);
-      setStatus('error');
-      if (isRetryableSyncError(error)) {
-        window.clearTimeout(conflictRetryTimerRef.current);
-        conflictRetryTimerRef.current = window.setTimeout(
-          () => setRetryEpoch((epoch) => epoch + 1),
-          optionsRef.current.retryDelayMs ?? 10_000,
-        );
-      }
+      scheduleRetry(error, 'load');
     }
-  }, [conflict, dirtyKey, finishBootstrap, normalize, status, upload, user, writeLocal]);
+  }, [conflict, dirtyKey, finishBootstrap, normalize, status, upload, user, writeLocal, scheduleRetry]);
 
-  useEffect(() => () => window.clearTimeout(conflictRetryTimerRef.current), []);
+  useEffect(() => () => { externalSaveVersionRef.current++; }, [scope]);
+  const retrySync = useCallback(() => {
+    window.clearTimeout(conflictRetryTimerRef.current);
+    retryKind.current = null;
+    retryCount.current = 0;
+    setRetryEpoch(epoch => epoch + 1);
+  }, []);
 
-  return { value, setValue, acceptExternalSave, conflict, resolveConflict, status };
+  return { value, setValue, acceptExternalSave, conflict, resolveConflict, retrySync, status };
 }
 
 type AuthMode = 'login' | 'register' | 'recover' | 'change';
@@ -2021,11 +2201,14 @@ export function AccountPanel({
   const { text } = useLoginUiOptions();
   const [authOpen, setAuthOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
   const handleLogout = async () => {
+    setLogoutError('');
     try {
       await logout();
-    } finally {
       onLogout?.();
+    } catch (error) {
+      setLogoutError(error instanceof Error ? error.message : text.genericRequestError);
     }
   };
   return (
@@ -2054,6 +2237,7 @@ export function AccountPanel({
             )}
           </div>
           {beforeActions}
+          {logoutError && <p role="alert" className="login-message error">{logoutError}</p>}
           <div className="login-account-actions">
             <button type="button" className="login-account-action" onClick={() => setProfileOpen(true)}>{text.editProfile}</button>
             <button type="button" className="login-account-action danger" onClick={handleLogout}>{text.logout}</button>

@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { useTranslation } from '../contexts/LanguageContext';
 import { characterBirthdays } from '../data/characterBirthdays';
-import playerLevelData from '../data/player_levels.json';
+import { getLevelUpEnergy } from '../utils/playerLevelCalculator';
 import { getCardCharacterId as getSupportCardCharacterId } from '../utils/supportCardUtils';
-import { API_BASE_URL, ASSET_BASE_URL, joinUrl } from '../config/env';
+import { ASSET_BASE_URL, joinUrl } from '../config/env';
+import { getServerConfig } from '../config/servers';
+import { useServer } from '../contexts/ServerContext';
 import CustomSelectDropdown from './common/CustomSelectDropdown';
 import EventLiveDeckButton from './common/EventLiveDeckButton';
 import useEventLiveEstimate from '../hooks/useEventLiveEstimate';
@@ -18,35 +20,8 @@ import { uiText } from '../utils/uiText';
 
 const isPlainObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
-const findPlayerLevelInfo = (level) => playerLevelData.find(d => {
-  if (d.range === String(level)) return true;
-  if (d.range.includes('~')) {
-    const [min, max] = d.range.split('~').map(Number);
-    return level >= min && level <= max;
-  }
-  return false;
-});
-
-const getLiveRankExpBonus = (rank) => {
-  if (rank === 'A') return 1400;
-  if (rank === 'B') return 1200;
-  if (rank === 'C') return 1000;
-  return 1600;
-};
-
 const SUITE_BASE_URL = `${ASSET_BASE_URL}/suite`;
 const THUMBNAIL_BASE_URL = `${ASSET_BASE_URL}/thumbnail`;
-const EVENT_EXCHANGE_SUMMARIES_URL = `${SUITE_BASE_URL}/eventExchangeSummaries.json`;
-const RESOURCE_BOXES_URL = `${SUITE_BASE_URL}/resourceBoxes.json`;
-const MATERIALS_URL = `${SUITE_BASE_URL}/materials.json`;
-const MYSEKAI_MATERIALS_URL = `${SUITE_BASE_URL}/mysekaiMaterials.json`;
-const EVENT_ITEMS_URL = `${SUITE_BASE_URL}/eventItems.json`;
-const PRACTICE_TICKETS_URL = `${SUITE_BASE_URL}/practiceTickets.json`;
-const SKILL_PRACTICE_TICKETS_URL = `${SUITE_BASE_URL}/skillPracticeTickets.json`;
-const BOOST_ITEMS_URL = `${SUITE_BASE_URL}/boostItems.json`;
-const GAME_CHARACTERS_URL = `${SUITE_BASE_URL}/gameCharacters.json`;
-const CARD_API_URL = joinUrl(API_BASE_URL, 'api/cards');
-
 const SHOP_STATE_STORAGE_KEY = 'prskEventShopSimulatorStateV1';
 const SHOP_PRESETS_STORAGE_KEY = 'prskEventShopSimulatorPresetsV1';
 const SHOP_ITEM_COUNTS_STORAGE_KEY = 'prskEventShopSimulatorItemCountsV1';
@@ -83,6 +58,7 @@ const toTimestampMs = (...values) => {
 
     const numeric = Number(value);
     if (Number.isFinite(numeric)) {
+      if (numeric <= 0) continue;
       return numeric < 1000000000000 ? numeric * 1000 : numeric;
     }
 
@@ -93,13 +69,17 @@ const toTimestampMs = (...values) => {
   return 0;
 };
 
-export const getNaturalCalculationWindow = (summary, events, eventInfo, currentTime) => {
-  const eventId = Number(summary?.eventId);
-  const event = events.find(row => Number(row.id) === eventId)
-    || (Number(eventInfo?.id) === eventId ? eventInfo : null);
-  // Exchange shops stay open after event scoring has ended.
-  const end = toTimestampMs(event?.aggregateAt, event?.endAt, event?.end);
-  const start = Math.max(currentTime, toTimestampMs(event?.startAt, event?.start));
+const summaryEventId = summary => Number(summary?.eventId ?? summary?.event_id);
+const eventStart = event => toTimestampMs(event?.startAt, event?.start);
+const eventEnd = event => toTimestampMs(event?.aggregateAt, event?.end, event?.endAt);
+
+export const getNaturalCalculationWindow = (summary, events, eventInfo, currentTime, isKorean = false) => {
+  const id = summaryEventId(summary);
+  const parent = Number(eventInfo?.id) === id ? eventInfo : null;
+  const master = events.find(row => Number(row.id) === id);
+  const first = isKorean ? parent : master, second = isKorean ? master : parent;
+  const end = eventEnd(first) || eventEnd(second);
+  const start = Math.max(currentTime, eventStart(first) || eventStart(second));
   return { start, end, active: end > start };
 };
 
@@ -126,16 +106,37 @@ const buildLookup = (items) => new Map(
     .map(item => [Number(item.id), item])
 );
 
-const fetchJson = async (url) => {
-  const response = await fetch(url);
+const fetchJson = async (url, signal) => {
+  const response = await fetch(url, { signal });
   if (!response.ok) throw new Error(`${url} ${response.status}`);
   return response.json();
 };
 
+function loadShopMasters(server, signal) {
+  const region = getServerConfig(server);
+  const load = async name => {
+    const jpUrl = joinUrl(SUITE_BASE_URL, `${name}.json`);
+    if (!region.isKorean) return fetchJson(name === 'cards' ? region.cardsUrl : jpUrl, signal);
+    const url = name === 'events' ? region.eventsUrl : name === 'cards' ? region.cardsUrl
+      : joinUrl(region.suiteBase, `${name}.json`);
+    try {
+      return await fetchJson(url, signal);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      const fallback = await fetchJson(jpUrl, signal);
+      // JP metadata can describe a matching KR event, but its dates belong to JP.
+      return name === 'events' ? fallback.map(({ start, startAt, end, endAt, aggregateAt, ...event }) => event) : fallback;
+    }
+  };
+  return Promise.all(['eventExchangeSummaries', 'resourceBoxes', 'materials', 'mysekaiMaterials',
+    'eventItems', 'cards', 'practiceTickets', 'skillPracticeTickets', 'boostItems', 'gameCharacters', 'events'].map(load));
+}
+
+const getCardRarity = card => toPositiveInteger(card?.cardRarityType?.replace('rarity_', '') ?? card?.rarity);
+const isBirthdayCard = card => card?.cardRarityType === 'rarity_birthday' || card?.type === 'Birthday' || card?.type === 'Anniversary';
+
 const getCardRarityLabel = (card) => {
-  const match = String(card?.cardRarityType || '').match(/rarity_(\d+)/);
-  if (match) return `${match[1]}★`;
-  const rarity = toPositiveInteger(card?.rarity, 0);
+  const rarity = getCardRarity(card);
   return rarity > 0 ? `${rarity}★` : RESOURCE_NAME_FALLBACKS.card;
 };
 
@@ -171,8 +172,7 @@ const getCardImageUrl = (card, lookups) => (
 );
 
 const getShopCardFaceSuffix = (card) => {
-  const rarity = Number(card?.rarity) || 0;
-  if (rarity <= 2 || card?.type === 'Birthday' || card?.type === 'Anniversary') return 'normal';
+  if (getCardRarity(card) <= 2 || isBirthdayCard(card)) return 'normal';
   return 'after_training';
 };
 
@@ -191,6 +191,8 @@ const getShopCardCharacterId = (card) => {
 };
 
 const getShopCardFaceUrl = (card, suffix = getShopCardFaceSuffix(card)) => {
+  const bundle = card?.assetbundleName || card?.assetBundleName;
+  if (/^res\d+_no\d+$/.test(bundle)) return `${ASSET_BASE_URL}/face/${bundle}_${suffix}.webp`;
   const characterId = getShopCardCharacterId(card);
   const cardImageId = card?.card_image_id || card?.cardImageId;
   if (!characterId || !cardImageId) return '';
@@ -207,8 +209,8 @@ const ShopCardThumbnail = ({ card }) => {
 
   if (!card) return null;
 
-  const rarity = toPositiveInteger(card.rarity, 0);
-  const isBirthday = card.type === 'Birthday' || card.type === 'Anniversary';
+  const rarity = getCardRarity(card);
+  const isBirthday = isBirthdayCard(card);
   const isLowRarity = rarity > 0 && rarity <= 2;
   const frameName = isBirthday ? 'cardFrame_bd.webp' : isLowRarity ? 'frame_2star.webp' : 'Frame.webp';
   const starName = isBirthday ? 'rairity_birth.webp' : isLowRarity ? 'star_normal.webp' : 'afterstar.webp';
@@ -220,7 +222,7 @@ const ShopCardThumbnail = ({ card }) => {
         <img
           className="event-shop-card-face"
           src={imageSrc}
-          alt={card.cardTitle || card.title || card.character || ''}
+          alt={card.cardTitle || card.prefix || card.title || card.character || ''}
           loading="lazy"
           onError={() => {
             if (imageSrc.includes('after_training')) {
@@ -405,8 +407,7 @@ const isSameShop = (item, shopKey) => getShopKey(item?.costResourceId) === getSh
 
 const getCardPresetKey = (item, lookups) => {
   const card = item?.card || lookups.cards.get(Number(item?.resourceId)) || {};
-  const rarityMatch = String(card.cardRarityType || '').match(/rarity_(\d+)/);
-  const rarity = rarityMatch ? Number(rarityMatch[1]) : toPositiveInteger(card.rarity, 0);
+  const rarity = getCardRarity(card);
   return rarity > 0 ? `card:rarity_${rarity}` : 'card:unknown';
 };
 
@@ -559,7 +560,7 @@ const getCharacterNameByBirthdays = (gameCharacterId, language) => {
 const getShopGroupLabel = (eventItem, index, language, t, lookups) => {
   if (!eventItem) return `${t('fire.shop_group')} ${index + 1}`;
 
-  const chapterMatch = String(eventItem.name || '').match(/チャプター(\d+)/);
+  const chapterMatch = String(eventItem.name || '').match(/(?:チャプター|챕터|chapter)\s*(\d+)/i);
   if (chapterMatch) {
     const charName = getCharacterNameByBirthdays(eventItem.gameCharacterId, language);
     if (charName) return charName;
@@ -567,7 +568,7 @@ const getShopGroupLabel = (eventItem, index, language, t, lookups) => {
     return characterNameFallback ? characterNameFallback : `${chapterMatch[1]}${t('fire.shop_chapter_suffix')}`;
   }
 
-  if (String(eventItem.name || '').includes('ワールド') || String(eventItem.name || '').includes('フィナーレ')) {
+  if (/ワールド|フィナーレ|월드|피날레|world|finale/i.test(eventItem.name || '')) {
     return t('fire.shop_overall');
   }
 
@@ -584,6 +585,7 @@ const EventShopSimulator = ({
   setSurveyData,
 }) => {
   const { t, language } = useTranslation();
+  const { server, isKorean } = useServer();
   const isJa = language === 'ja';
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -605,7 +607,7 @@ const EventShopSimulator = ({
   const [skillPracticeTickets, setSkillPracticeTickets] = useState([]);
   const [boostItems, setBoostItems] = useState([]);
   const [gameCharacters, setGameCharacters] = useState([]);
-  const [selectedSummaryId, setSelectedSummaryId] = useState('');
+  const [requestedSummaryId, setRequestedSummaryId] = useState('');
   const [selectedShopKey, setSelectedShopKey] = useState('');
   const [items, setItems] = useState([]);
   const [ownedBadgePointsByShop, setOwnedBadgePointsByShop] = useState({});
@@ -733,9 +735,21 @@ const EventShopSimulator = ({
     gameCharacters: buildLookup(gameCharacters),
   }), [boostItems, cards, eventItems, gameCharacters, materials, mysekaiMaterials, practiceTickets, skillPracticeTickets]);
 
-  const selectedSummary = useMemo(() => (
-    exchangeSummaries.find(summary => String(summary.id) === String(selectedSummaryId)) || null
-  ), [exchangeSummaries, selectedSummaryId]);
+  const selectedSummary = useMemo(() => {
+    const requested = exchangeSummaries.find(row => String(row.id) === String(requestedSummaryId));
+    if (requested) return requested;
+    const current = exchangeSummaries.find(row => summaryEventId(row) === Number(eventInfo?.id));
+    if (current) return current;
+    if (isKorean) {
+      // A JP fallback shop can be reused only when it belongs to a KR event.
+      if (eventInfo?.id) return null;
+      const active = events.find(event => eventStart(event) <= calculationTime && calculationTime < eventEnd(event));
+      return exchangeSummaries.find(row => summaryEventId(row) === Number(active?.id)) || null;
+    }
+    return exchangeSummaries.find(row => toNumber(row.startAt) <= calculationTime && calculationTime <= toNumber(row.endAt))
+      || exchangeSummaries.at(-1) || null;
+  }, [exchangeSummaries, requestedSummaryId, events, eventInfo, isKorean, calculationTime]);
+  const selectedSummaryId = selectedSummary ? String(selectedSummary.id) : '';
   const selectedEventStorageKey = useMemo(() => (
     getShopEventStorageKey(selectedSummary)
   ), [selectedSummary]);
@@ -744,7 +758,8 @@ const EventShopSimulator = ({
   const isWorldLink = useMemo(() => {
     const currentEventId = Number(selectedSummary?.eventId || eventInfo?.id || 0);
     const matchedEvent = events.find(e => Number(e.id) === currentEventId);
-    const target = matchedEvent || eventInfo;
+    const parent = Number(eventInfo?.id) === currentEventId ? eventInfo : null;
+    const target = isKorean ? parent || matchedEvent : matchedEvent || parent;
     const type = target?.eventType || target?.event_type;
     if (type === 'world_bloom') return true;
 
@@ -753,7 +768,7 @@ const EventShopSimulator = ({
     if (typeof asname === 'string' && /event_wl_/i.test(asname)) return true;
 
     return false;
-  }, [selectedSummary, events, eventInfo]);
+  }, [selectedSummary, events, eventInfo, isKorean]);
 
   const shopGroups = useMemo(() => {
     const orderedKeys = [];
@@ -798,19 +813,8 @@ const EventShopSimulator = ({
     setLoading(true);
     setLoadError('');
 
-    Promise.all([
-      fetchJson(EVENT_EXCHANGE_SUMMARIES_URL),
-      fetchJson(RESOURCE_BOXES_URL),
-      fetchJson(MATERIALS_URL),
-      fetchJson(MYSEKAI_MATERIALS_URL),
-      fetchJson(EVENT_ITEMS_URL),
-      fetchJson(CARD_API_URL),
-      fetchJson(PRACTICE_TICKETS_URL),
-      fetchJson(SKILL_PRACTICE_TICKETS_URL),
-      fetchJson(BOOST_ITEMS_URL),
-      fetchJson(GAME_CHARACTERS_URL),
-      fetchJson(`${SUITE_BASE_URL}/events.json`),
-    ])
+    const controller = new AbortController();
+    loadShopMasters(server, controller.signal)
       .then(([
         summaries,
         resourceBoxRows,
@@ -848,28 +852,12 @@ const EventShopSimulator = ({
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, []);
+  }, [server]);
 
   useEffect(() => {
-    if (!exchangeSummaries.length || selectedSummaryId) return;
-
-    const eventId = Number(eventInfo?.id || 0);
-    const now = Date.now();
-    const matchedByEvent = eventId
-      ? exchangeSummaries.find(summary => Number(summary.eventId) === eventId)
-      : null;
-    const activeSummary = exchangeSummaries.find(summary => (
-      toNumber(summary.startAt) <= now && now <= toNumber(summary.endAt)
-    ));
-    const fallbackSummary = exchangeSummaries[exchangeSummaries.length - 1];
-    const initialSummary = matchedByEvent || activeSummary || fallbackSummary;
-
-    if (initialSummary) setSelectedSummaryId(String(initialSummary.id));
-  }, [eventInfo, exchangeSummaries, selectedSummaryId]);
-
-  useEffect(() => {
-    if (!selectedSummary || !resourceBoxes.length) return;
+    if (!selectedSummary || !resourceBoxes.length) { setItems([]); return; }
     const createdItems = createExchangeItems(selectedSummary, resourceBoxes, lookups);
     setItems(applyStoredShopItemCounts(createdItems, selectedEventStorageKey));
   }, [selectedSummary, selectedEventStorageKey, resourceBoxes, lookups]);
@@ -906,11 +894,14 @@ const EventShopSimulator = ({
   }, [shopPresets]);
 
   const visibleSummaries = useMemo(() => {
-    const latest = exchangeSummaries.slice(-50).reverse();
+    const regionalIds = new Set(events.filter(event => eventStart(event) > 0).map(event => Number(event.id)));
+    if (eventInfo?.id) regionalIds.add(Number(eventInfo.id));
+    const available = isKorean ? exchangeSummaries.filter(row => regionalIds.has(summaryEventId(row))) : exchangeSummaries;
+    const latest = available.slice(-50).reverse();
     if (!selectedSummary) return latest;
     if (latest.some(summary => String(summary.id) === String(selectedSummary.id))) return latest;
     return [selectedSummary, ...latest];
-  }, [exchangeSummaries, selectedSummary]);
+  }, [exchangeSummaries, selectedSummary, isKorean, events, eventInfo]);
 
   const eventDropdownOptions = useMemo(() => visibleSummaries.map(summary => ({
     value: summary.id,
@@ -946,7 +937,7 @@ const EventShopSimulator = ({
 
     let naturalShopPoints = 0;
     const breakdown = [];
-    const window = getNaturalCalculationWindow(selectedSummary, events, eventInfo, calculationTime);
+    const window = getNaturalCalculationWindow(selectedSummary, events, eventInfo, calculationTime, isKorean);
     if (window.active) {
       const now = window.start;
       const end = window.end;
@@ -968,51 +959,10 @@ const EventShopSimulator = ({
       const userCurrentNatural = parseInt(currentNaturalFire) || 0;
       const baseNaturalFire = recoveryFire + adBonusFire + userCurrentNatural;
 
-      let levelUpFire = 0;
-      let simFire = baseNaturalFire;
-      let fireConsumption = firePerRound;
-      if (fireConsumption === 0) fireConsumption = 1;
-
-      if (isLevelUpBonusEnabled && currentLevel && remainingExp) {
-        let simLevel = parseInt(currentLevel);
-        let simExp = parseInt(remainingExp);
-        const rankExpBonus = getLiveRankExpBonus(liveRank);
-
-        let safeGuard = 0;
-        const MAX_LOOPS = 20000;
-
-        while (simFire >= fireConsumption && safeGuard < MAX_LOOPS) {
-          safeGuard++;
-          const xpPerRun = fireConsumption * rankExpBonus;
-          if (xpPerRun === 0) break;
-
-          const runsToLevel = Math.ceil(simExp / xpPerRun);
-          const fireNeeded = runsToLevel * fireConsumption;
-
-          if (simFire >= fireNeeded) {
-            simFire -= fireNeeded;
-            const xpGained = runsToLevel * xpPerRun;
-            const overflow = xpGained - simExp;
-
-            simLevel++;
-            levelUpFire += 10;
-            simFire += 10;
-
-            const levelData = findPlayerLevelInfo(simLevel);
-            if (levelData && levelData.exp) {
-              simExp = levelData.exp - overflow;
-              if (simExp <= 0) simExp = 1;
-            } else {
-              simExp = 999999999;
-            }
-          } else {
-            simFire = 0;
-          }
-        }
-      }
-
+      const levelUpFire = isLevelUpBonusEnabled && currentLevel && remainingExp
+        ? getLevelUpEnergy(baseNaturalFire, firePerRound, liveRank, currentLevel, remainingExp) : 0;
       const totalNaturalFire = baseNaturalFire + levelUpFire;
-      const naturalRounds = Math.floor(totalNaturalFire / fireConsumption);
+      const naturalRounds = firePerRound > 0 ? Math.floor(totalNaturalFire / firePerRound) : 0;
       naturalShopPoints = naturalRounds * perRoundPoints;
 
       const days = adBonusFire / 10;
@@ -1098,7 +1048,7 @@ const EventShopSimulator = ({
       additionalFire,
       additionalHours,
     };
-  }, [t, incomeSource, events, calculationTime, visibleItems, currentOwnedBadgePoints, localScorePerRoundMan, localRoundsPerInterval, localCurrentFireOption, selectedSummary, eventInfo, currentNaturalFire, isLevelUpBonusEnabled, currentLevel, remainingExp, liveRank, challengeScore, mySekaiScore, worldPass, isEventPointAdEnabled, isWorldLink, surveyData.effi, surveyData.shopEffi]);
+  }, [t, incomeSource, isKorean, events, calculationTime, visibleItems, currentOwnedBadgePoints, localScorePerRoundMan, localRoundsPerInterval, localCurrentFireOption, selectedSummary, eventInfo, currentNaturalFire, isLevelUpBonusEnabled, currentLevel, remainingExp, liveRank, challengeScore, mySekaiScore, worldPass, isEventPointAdEnabled, isWorldLink, surveyData.effi, surveyData.shopEffi]);
 
   const updateItemsWithCountPersistence = (updater) => {
     setItems(prev => {
@@ -1233,8 +1183,11 @@ const EventShopSimulator = ({
   };
 
   const renderSummaryDate = (summary) => {
-    if (!summary?.startAt) return `#${summary?.eventId || summary?.id || '-'}`;
-    const start = new Date(summary.startAt);
+    const id = summaryEventId(summary);
+    const regional = isKorean && (Number(eventInfo?.id) === id ? eventInfo : events.find(row => Number(row.id) === id));
+    const timestamp = isKorean ? eventStart(regional) : toTimestampMs(summary?.startAt);
+    if (!timestamp) return `#${summary?.eventId || summary?.id || '-'}`;
+    const start = new Date(timestamp);
     return `${start.getFullYear()}.${String(start.getMonth() + 1).padStart(2, '0')}.${String(start.getDate()).padStart(2, '0')}`;
   };
 
@@ -1438,7 +1391,7 @@ const EventShopSimulator = ({
               <div className="min-w-0">
                 <div className="text-sm font-extrabold text-gray-800 leading-tight">{t('fire.shop_simulator_title')}</div>
                 <div className="text-[10px] text-gray-400 font-bold truncate">
-                  {selectedSummary ? `${selectedSummary.assetbundleName || `Event ${selectedSummary.eventId}`} · ${renderSummaryDate(selectedSummary)}` : t('fire.shop_loading')}
+                  {selectedSummary ? `${selectedSummary.assetbundleName || `Event ${selectedSummary.eventId}`} · ${renderSummaryDate(selectedSummary)}` : t(loading ? 'fire.shop_loading' : 'fire.shop_select_event')}
                 </div>
               </div>
             </div>
@@ -1446,7 +1399,7 @@ const EventShopSimulator = ({
             <div className="flex items-center gap-2">
               <CustomSelectDropdown
                 value={selectedSummaryId}
-                onChange={setSelectedSummaryId}
+                onChange={setRequestedSummaryId}
                 ariaLabel={t('fire.shop_simulator_title')}
                 className="!w-full sm:!w-48 !mb-0"
                 buttonClassName="!h-8 !w-full sm:!w-48 !rounded-lg !border-gray-200 !px-7 !text-xs !font-bold !text-gray-600"
@@ -1504,7 +1457,7 @@ const EventShopSimulator = ({
                   <div className="text-[10px] font-bold text-gray-400 leading-none">{t('fire.shop_used_points')}</div>
                   <CustomSelectDropdown
                     value={selectedSummaryId}
-                    onChange={setSelectedSummaryId}
+                    onChange={setRequestedSummaryId}
                     ariaLabel={t('fire.shop_select_event')}
                     triggerLabel={t('fire.shop_select_event')}
                     className="sm:hidden"

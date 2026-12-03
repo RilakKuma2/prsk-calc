@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, useLayoutEffect, Suspense, lazy } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import './App.css';
 import Tabs from './components/Tabs';
@@ -37,12 +37,14 @@ import {
 } from './login';
 import {
   readJsonStorage,
+  readStorageItem,
   readStorageEntries,
   removeStorageItem,
   writeJsonStorage,
   writeStorageItem,
 } from './utils/safeStorage';
-import { createSurveySnapshot, pendingSurveyDraft, readAutoSurveySnapshot, readSurveyDraft, writeSurveyDraft } from './utils/surveyDraft';
+import { createSurveySnapshot, pendingSurveyDraft, readAutoSurveySnapshot, readSurveyDraftRecord, rebaseSurveyDraft, SURVEY_DRAFT_KEY, writeSurveyDraft } from './utils/surveyDraft';
+import { setUnreleasedSongsVisible } from './utils/songAvailability';
 import { meaningfulSurveyFields, mergeSurveyData, stampSurveyTabs, TAB_TIMES_KEY } from './utils/tabStateMerge';
 import { writeStorageItem as writeAccountLocalItem, removeStorageItem as removeAccountLocalItem } from './login/safeStorage';
 
@@ -56,30 +58,40 @@ const autoLoadStorage = createJsonLocalStorageAdapter({
   fallback: true,
 });
 
-const surveyAccountStorage = {
+const createSurveyAccountStorage = (ownerUserId, legacyOwner) => ({
   keys: ['surveyData', MANUAL_SAVE_STORAGE_KEY],
   dirtyKey: 'prsk-calc-survey-data:account-dirty',
   read: () => {
     const savedSnapshot = readJsonStorage(MANUAL_SAVE_STORAGE_KEY, null);
-    if (savedSnapshot) return normalizeSurveySnapshot(savedSnapshot);
-    const data = readJsonStorage('surveyData', {});
+    if (savedSnapshot) {
+      const owner = Object.hasOwn(savedSnapshot, 'ownerUserId') ? savedSnapshot.ownerUserId : legacyOwner;
+      if (owner !== ownerUserId) return normalizeSurveySnapshot({});
+      return normalizeSurveySnapshot(savedSnapshot);
+    }
+    const data = legacyOwner === ownerUserId ? readJsonStorage('surveyData', {}) : {};
     return normalizeSurveySnapshot({ schemaVersion: 1, data });
   },
   write: (snapshot) => {
     const normalized = normalizeSurveySnapshot(snapshot);
-    writeJsonStorage(MANUAL_SAVE_STORAGE_KEY, normalized);
-    writeJsonStorage('surveyData', normalized.data);
+    const previous = readStorageItem(MANUAL_SAVE_STORAGE_KEY);
+    const stored = { ...normalized, ownerUserId };
+    if (previous === JSON.stringify(stored) && readStorageItem('surveyData') === JSON.stringify(normalized.data)) return true;
+    if (!writeJsonStorage(MANUAL_SAVE_STORAGE_KEY, stored)) return false;
+    if (writeJsonStorage('surveyData', normalized.data)) return true;
+    if (previous === null) removeStorageItem(MANUAL_SAVE_STORAGE_KEY);
+    else writeStorageItem(MANUAL_SAVE_STORAGE_KEY, previous);
+    return false;
   },
-};
+});
 
-const autoSurveyAccountStorage = {
+const createAutoSurveyAccountStorage = ownerUserId => ({
   keys: [AUTO_SURVEY_STORAGE_KEY],
   dirtyKey: 'prsk-calc-auto-survey-data:account-dirty',
-  read: () => readAutoSurveySnapshot(AUTO_SURVEY_STORAGE_KEY),
+  read: () => readAutoSurveySnapshot(AUTO_SURVEY_STORAGE_KEY, ownerUserId),
   write: (snapshot) => {
     writeJsonStorage(AUTO_SURVEY_STORAGE_KEY, snapshot);
   },
-};
+});
 
 const autoSavePreferenceStorage = {
   keys: [AUTO_SAVE_PREFERENCE_STORAGE_KEY],
@@ -96,7 +108,7 @@ const autoSavePreferenceStorage = {
 const readLocalAutoSurveyData = (userId) => {
   if (!userId) return null;
   const preference = autoSavePreferenceStorage.read();
-  const snapshot = autoSurveyAccountStorage.read();
+  const snapshot = readAutoSurveySnapshot(AUTO_SURVEY_STORAGE_KEY, userId);
   if (
     preference.ownerUserId !== userId
     || preference.enabled !== true
@@ -109,15 +121,6 @@ const readLocalAutoSurveyData = (userId) => {
     return null;
   }
   return snapshot.data;
-};
-
-const readInitialSurveyData = (userId, autoLoadEnabled) => {
-  const draft = readSurveyDraft();
-  if (draft) return draft;
-  const automaticData = readLocalAutoSurveyData(userId);
-  if (automaticData) return automaticData;
-  if (autoLoadEnabled) return surveyAccountStorage.read().data;
-  return {};
 };
 
 const autoAccountStorage = {
@@ -290,6 +293,9 @@ const AppContent = () => {
   const { themePreference, setThemePreference } = useTheme();
   const { server, setServer } = useServer();
   const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
+  // 탭이 곡 목록을 읽기 전에 반영해야 하므로 렌더 중에 설정한다(값이 같으면 무해).
+  setUnreleasedSongsVisible(isAdmin);
   const { getUserState, needsLinkedAccountRestore, restoreLinkedAccountState } = useUserStateApi();
   const navigate = useNavigate();
   const location = useLocation();
@@ -373,15 +379,78 @@ const AppContent = () => {
   });
   const autoLoadEnabled = autoLoadSync.value;
 
-  const [hadLocalSurveyDraft] = useState(() => Boolean(readSurveyDraft()));
-  const [surveyData, setSurveyDataState] = useState(
-    () => readInitialSurveyData(user?.id, autoLoadEnabled),
-  );
+  const ownerUserId = user?.id ?? null;
+  const [initialDraft] = useState(() => readSurveyDraftRecord());
+  const legacyOwner = initialDraft?.ownerUserId ?? ownerUserId;
+  const surveyAccountStorage = useMemo(() => createSurveyAccountStorage(ownerUserId, legacyOwner), [ownerUserId, legacyOwner]);
+  const autoSurveyAccountStorage = useMemo(() => createAutoSurveyAccountStorage(ownerUserId), [ownerUserId]);
+  const canUseInitialDraft = initialDraft && (initialDraft.ownerUserId === ownerUserId || initialDraft.ownerUserId === null);
+  const [draft, setDraft] = useState(() => {
+    const base = canUseInitialDraft ? initialDraft.data : {};
+    const automatic = readLocalAutoSurveyData(ownerUserId);
+    const data = automatic ? mergeSurveyData(base, automatic) : canUseInitialDraft ? base
+      : !initialDraft && autoLoadEnabled ? surveyAccountStorage.read().data : {};
+    return { base, data };
+  });
+  const surveyData = draft.data;
+  const setSurveyDataState = useCallback(action => setDraft(current => {
+    const data = typeof action === 'function' ? action(current.data) : action;
+    return data === current.data ? current : { ...current, data };
+  }), []);
   const setSurveyData = useCallback(action => setSurveyDataState(previous => stampSurveyTabs(previous,
-    typeof action === 'function' ? action(previous) : action)), []);
+    typeof action === 'function' ? action(previous) : action)), [setSurveyDataState]);
+
+  const acceptDraft = useCallback((latest, written) => setDraft(current => {
+    const base = written ?? current.base;
+    const data = rebaseSurveyDraft(latest, base, current.data);
+    return { base: latest, data: JSON.stringify(data) === JSON.stringify(latest) ? latest : data };
+  }), []);
+  // Establish ownership before account hooks bootstrap or a child starts editing.
+  useLayoutEffect(() => {
+    const oldManual = readJsonStorage(MANUAL_SAVE_STORAGE_KEY, null);
+    if (oldManual && !Object.hasOwn(oldManual, 'ownerUserId')) {
+      writeJsonStorage(MANUAL_SAVE_STORAGE_KEY, { ...oldManual, ownerUserId: legacyOwner });
+    } else if (!oldManual && readStorageItem('surveyData') !== null) {
+      writeJsonStorage(MANUAL_SAVE_STORAGE_KEY, { ...normalizeSurveySnapshot({ data: readJsonStorage('surveyData', {}) }), ownerUserId: legacyOwner });
+    }
+    const stored = writeSurveyDraft(draft.data, ownerUserId, draft.base, { claimFrom: initialDraft?.ownerUserId });
+    if (stored) acceptDraft(stored, draft.data);
+  }, []); // AppContent is keyed by authenticated identity.
   useEffect(() => {
-    writeSurveyDraft(surveyData);
-  }, [surveyData]);
+    const receive = event => {
+      if (event.key !== SURVEY_DRAFT_KEY) return;
+      const latest = readSurveyDraftRecord();
+      if (latest?.ownerUserId === ownerUserId) acceptDraft(latest.data);
+    };
+    window.addEventListener('storage', receive);
+    return () => window.removeEventListener('storage', receive);
+  }, [ownerUserId, acceptDraft]);
+  const committedDraft = useRef(draft);
+  useLayoutEffect(() => { committedDraft.current = draft; }, [draft]);
+  useLayoutEffect(() => {
+    // The last edit can still be waiting for a Web Lock when login or navigation unmounts this session.
+    const flush = () => {
+      const { base, data } = committedDraft.current;
+      if (base !== data) writeSurveyDraft(data, ownerUserId, base);
+    };
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, [ownerUserId]);
+  useEffect(() => {
+    if (draft.base === draft.data) return;
+    let cancelled = false;
+    const persist = () => {
+      if (cancelled) return;
+      const stored = writeSurveyDraft(draft.data, ownerUserId, draft.base);
+      if (stored) acceptDraft(stored, draft.data);
+    };
+    if (navigator.locks?.request) navigator.locks.request(SURVEY_DRAFT_KEY, persist).catch(persist);
+    else persist();
+    return () => { cancelled = true; };
+  }, [draft, ownerUserId, acceptDraft]);
   const [loadVersion, setLoadVersion] = useState(0);
   const normalizeOwnedAutoSavePreference = useCallback((value) => {
     const ownerUserId = user?.id || null;
@@ -432,17 +501,6 @@ const AppContent = () => {
     && autoSavePreference.ownerUserId === user.id
     && autoSavePreference.enabled
   );
-  const localAutoSurveyHydratedUserRef = useRef(user?.id || null);
-
-  useEffect(() => {
-    if (!user || localAutoSurveyHydratedUserRef.current === user.id) return;
-    localAutoSurveyHydratedUserRef.current = user.id;
-    const localData = readLocalAutoSurveyData(user.id);
-    if (!localData) return;
-    setSurveyDataState(previous => mergeSurveyData(previous, localData));
-    setLoadVersion((version) => version + 1);
-  }, [user]);
-
   const handleAutoSavePreferenceChange = useCallback((enabled) => {
     if (!user) return;
     setAutoSavePreference({
@@ -479,7 +537,7 @@ const AppContent = () => {
         );
         if (Object.keys(remote.entries).length === 0) return;
 
-        const local = normalizeAutoAccountSnapshot(autoAccountStorage.read());
+        const local = autoAccountStorage.read(); // Both read and merge return canonical snapshots.
         const merged = mergeAutoAccountSnapshots(local, remote, { remoteUpdatedAt: remoteState.updatedAt });
         if (JSON.stringify(merged) === JSON.stringify(local)) return;
 
@@ -575,7 +633,7 @@ const AppContent = () => {
     mergeBeforeSync: true,
     enabled: autoSaveEnabled,
     saveDelayMs: 1_000,
-    localPollMs: 1_000,
+    localPollMs: autoSaveEnabled ? 1_000 : 0,
     flushOnHide: true,
     onExternalStateApplied: reloadAfterAccountRestore,
     logLabel: '프로세카 계산기 자동 저장 설정',
@@ -647,9 +705,9 @@ const AppContent = () => {
       || autoSurveyRestoredUserId === user.id
     ) return;
 
-    const restoredData = mergeSurveyData(pendingSurveyDraft() || {}, autoSurveyValue.data);
+    const restoredData = mergeSurveyData(pendingSurveyDraft(user.id) || {}, autoSurveyValue.ownerUserId === user.id ? autoSurveyValue.data : {});
     if (restoredData && Object.keys(restoredData).length > 0) {
-      setSurveyDataState(restoredData);
+      setDraft(current => ({ ...current, data: rebaseSurveyDraft(restoredData, current.base, current.data) }));
       setLoadVersion((version) => version + 1);
     }
     setAutoSurveyRestoredUserId(user.id);
@@ -788,7 +846,7 @@ const AppContent = () => {
     if (timerRef1.current) clearTimeout(timerRef1.current);
     if (timerRef2.current) clearTimeout(timerRef2.current);
 
-    setToast({ show: true, message, type, fadingOut: false });
+    setToast({ show: true, message, type, id: notification.id, fadingOut: false });
     if (duration === 0) return;
 
     timerRef1.current = setTimeout(() => {
@@ -805,7 +863,12 @@ const AppContent = () => {
       if (e.detail) showToastMessage(e.detail);
     };
     window.addEventListener('show-toast', handleShowToast);
-    return () => window.removeEventListener('show-toast', handleShowToast);
+    const dismiss = event => setToast(current => current.id === event.detail ? { ...current, show: false } : current);
+    window.addEventListener('dismiss-toast', dismiss);
+    return () => {
+      window.removeEventListener('show-toast', handleShowToast);
+      window.removeEventListener('dismiss-toast', dismiss);
+    };
   }, [showToastMessage]);
 
   useEffect(() => () => {
@@ -815,7 +878,12 @@ const AppContent = () => {
 
   const saveData = () => {
     const surveySnapshot = createSurveySnapshot(surveyData);
-    savedSurveySync.setValue(createManualSaveSnapshot(surveySnapshot.data));
+    const snapshot = createManualSaveSnapshot(surveySnapshot.data);
+    if (!surveyAccountStorage.write(snapshot)) {
+      showToastMessage({ type: 'error', message: t('app.toast.save_failed') });
+      return;
+    }
+    savedSurveySync.setValue(snapshot);
     showToastMessage(t('app.toast.saved'));
   };
 
@@ -829,6 +897,9 @@ const AppContent = () => {
     let restoredData;
     try {
       restoredData = restoreManualSaveSnapshot(snapshot);
+      if (snapshot.mysekai) {
+        window.dispatchEvent(new CustomEvent('mysekai-checklist-restored', { detail: snapshot.mysekai }));
+      }
     } catch (error) {
       console.warn('저장 데이터 불러오기 실패:', error);
       if (showToast) showToastMessage(t('app.toast.load_failed'));
@@ -873,7 +944,8 @@ const AppContent = () => {
     if (autoLoadEnabled && !localAutoSaveEnabled && !autoSaveEnabled) {
       // Startup fills missing saved settings. Only explicit Load replaces the
       // current local entries with the exact manual snapshot.
-      const local = createManualSaveSnapshot(hadLocalSurveyDraft ? readSurveyDraft() || {} : {});
+      const currentDraft = readSurveyDraftRecord();
+      const local = createManualSaveSnapshot(currentDraft?.ownerUserId === ownerUserId ? currentDraft.data : {});
       applySavedSnapshot(mergeManualSaveSnapshots(local, savedSurveySync.value));
     }
     hasAutoLoadedRef.current = true;
@@ -881,7 +953,7 @@ const AppContent = () => {
     applySavedSnapshot,
     autoSaveEnabled,
     autoLoadEnabled,
-    hadLocalSurveyDraft,
+    ownerUserId,
     localAutoSaveEnabled,
     savedSurveySync.status,
     savedSurveySync.value,
@@ -995,7 +1067,7 @@ const AppContent = () => {
         )}
       </div>
       <ScheduleCalendarHeader key={server} />
-      <RecognitionStateSync paused={Boolean(accountImport)} checklistActive={currentTab!=='talks'} onProgress={(value,fields,entries)=>{setSurveyData(previous=>applyMissingChallengeProgress(applyRecognizedChallengeProgress(previous,value,fields),value));if(Object.keys(entries).length)handleAutoStorageChange(entries);}}/>
+      <RecognitionStateSync autoSaveEnabled={autoSaveEnabled} paused={Boolean(accountImport)} checklistActive={currentTab!=='talks'} onProgress={(value,fields,entries)=>{setSurveyData(previous=>applyMissingChallengeProgress(applyRecognizedChallengeProgress(previous,value,fields),value));if(Object.keys(entries).length)handleAutoStorageChange(entries);}}/>
       {accountImport && <Suspense fallback={null}><AccountImportModal preset={accountImport.preset} kind={accountImport.kind} surveyData={surveyData} onCharacterProgress={(value,fields,entries)=>{setSurveyData(previous=>applyRecognizedChallengeProgress(previous,value,fields));handleAutoStorageChange(entries);}} onClose={closeAccountImport} /></Suspense>}
 
       <Tabs currentTab={currentTab} setCurrentTab={handleTabChange} />
@@ -1005,7 +1077,7 @@ const AppContent = () => {
         </div>
       ) : (
         <Suspense fallback={<TabFallback />}>
-          <React.Fragment key={loadVersion}>
+          <React.Fragment key={`${loadVersion}:${isAdmin}`}>
             {activeTabElement}
           </React.Fragment>
         </Suspense>
@@ -1186,6 +1258,11 @@ function App() {
   );
 }
 
+function AccountSession() {
+  const { user } = useAuth();
+  return <AppContent key={user ? `account:${user.id}` : 'guest'} />;
+}
+
 function LoginScopedApp() {
   const { language } = useTranslation();
 
@@ -1198,7 +1275,7 @@ function LoginScopedApp() {
       locale={language}
       showInviteCode={language === 'ko'}
     >
-      <AppContent />
+      <AccountSession />
     </LoginProvider>
   );
 }
