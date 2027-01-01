@@ -1,0 +1,1 @@
+async function e(e,t=15e3){let n=new AbortController,r=setTimeout(()=>n.abort(),t);try{let t=await fetch(e,{signal:n.signal});if(!t.ok)throw Error(`Fetch failed: ${t.status}`);return await t.json()}finally{clearTimeout(r)}}export{e as t};

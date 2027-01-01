@@ -1,0 +1,1 @@
+var e=Object.freeze(Array.from({length:10},(e,t)=>t+1)),t=Object.freeze({0:1,1:5,2:10,3:15,4:20,5:25,6:27,7:29,8:31,9:33,10:35}),n=t=>{let n=Number(t);return e.includes(n)?n:1},r=e=>t[Number(e)]??1,i=e=>r(n(e)),a=(e,t)=>{let r=Number(e);return Number.isFinite(r)?r*n(t):0};export{r as a,i,t as n,n as o,a as r,e as t};
